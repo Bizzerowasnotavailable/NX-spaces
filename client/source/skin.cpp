@@ -194,11 +194,34 @@ bool loadSkin(const char* zipPath, SkinDef* out, std::string* err) {
     std::vector<uint8_t> model;
     std::vector<uint8_t> ini;
     std::vector<uint8_t> icon;
-    std::vector<uint8_t> texture;
+    std::vector<std::vector<uint8_t>> textureBlobs;
+    textureBlobs.resize(32);
     bool ok = readEntry(zf, "model.nxmodel", kMaxModelSize, true, &model, err) &&
               readEntry(zf, "skin.ini", kMaxIniSize, false, &ini, err) &&
-              readEntry(zf, "icon.png", kMaxPngSize, false, &icon, err) &&
-              readEntry(zf, "texture.png", kMaxPngSize, false, &texture, err);
+              readEntry(zf, "icon.png", kMaxPngSize, false, &icon, err);
+    if (ok) {
+        // texture 0: prefer texture_0.png, fall back to legacy texture.png
+        {
+            std::vector<uint8_t> tmp;
+            bool got = false;
+            if (readEntry(zf, "texture_0.png", kMaxPngSize, false, &tmp, nullptr) && !tmp.empty()) got = true;
+            if (!got) {
+                tmp.clear();
+                if (readEntry(zf, "texture.png", kMaxPngSize, false, &tmp, nullptr) && !tmp.empty()) got = true;
+            }
+            if (got) textureBlobs[0] = std::move(tmp);
+        }
+        for (int i = 1; i < 32; ++i) {
+            char name[64];
+            snprintf(name, sizeof(name), "texture_%d.png", i);
+            std::vector<uint8_t> tmp;
+            if (readEntry(zf, name, kMaxPngSize, false, &tmp, nullptr) && !tmp.empty()) {
+                textureBlobs[i] = std::move(tmp);
+            } else {
+                break;
+            }
+        }
+    }
     unzClose(zf);
     if (!ok) return false;
 
@@ -265,24 +288,34 @@ bool loadSkin(const char* zipPath, SkinDef* out, std::string* err) {
         skin.hasIcon = true;
     }
 
-    if (!texture.empty()) {
+    for (int i = 0; i < 32; ++i) {
+        if (textureBlobs[i].empty()) break;
         std::vector<uint8_t> decoded;
         uint32_t texW = 0, texH = 0;
         std::string pngErr;
-        if (!decodePng(texture.data(), texture.size(), &decoded, &texW, &texH, &pngErr)) {
-            if (err) *err = "texture.png: " + pngErr;
+        char label[32];
+        snprintf(label, sizeof(label), "texture_%d.png", i);
+        if (!decodePng(textureBlobs[i].data(), textureBlobs[i].size(), &decoded, &texW, &texH, &pngErr)) {
+            if (err) *err = std::string(label) + ": " + pngErr;
             return false;
         }
-        skin.textureRgba = std::move(decoded);
-        skin.textureW = texW;
-        skin.textureH = texH;
-        skin.hasTexture = true;
+        SkinDef::SkinTexture t;
+        t.w = texW;
+        t.h = texH;
+        t.rgba = std::move(decoded);
+        skin.textures.push_back(std::move(t));
+    }
+    // Clamp box textureIndex to valid range.
+    for (ModelBox& b : skin.boxes) {
+        if (b.textureIndex >= static_cast<int>(skin.textures.size())) {
+            b.textureIndex = skin.textures.empty() ? -1 : static_cast<int>(skin.textures.size()) - 1;
+        }
     }
 
-    LOG_INFO("skin '%s': title '%s', %d boxes, icon %s, texture %s",
+    LOG_INFO("skin '%s': title '%s', %d boxes, icon %s, textures %d",
              skin.name.c_str(), skin.title.c_str(), static_cast<int>(skin.boxes.size()),
              skin.hasIcon ? "present" : "placeholder",
-             skin.hasTexture ? "present" : "none");
+             static_cast<int>(skin.textures.size()));
     *out = std::move(skin);
     return true;
 }

@@ -922,7 +922,7 @@ void Simulation::publish() {
         r.bob = false;
         r.tiles = false;
         r.glow = false;
-        r.useTexture = b.useTexture;
+        r.textureIndex = b.textureIndex;
     }
 
     mutexLock(&shared_->mutex);

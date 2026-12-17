@@ -529,25 +529,30 @@ bool Renderer::setHubIcons(const std::vector<TextureUpload>& icons) {
     return true;
 }
 
-void Renderer::setSkinTexture(const TextureUpload* upload) {
+void Renderer::setSkinTextures(const std::vector<TextureUpload>& uploads) {
     if (!queue_) return;
     dkQueueWaitIdle(queue_);
-    if (textures_[191].valid) {
-        destroyTextureSlot(191);
-        uiNeedsBarrier_ = true;
+    for (uint32_t h : skinTexHandles_) {
+        if (h != 0) destroyTextureSlot(h & 0xFFFFu);
     }
-    skinTexHandle_ = 0;
-    if (!upload || !upload->rgba || upload->width == 0 || upload->height == 0) {
+    if (uploads.empty()) return;
+    int firstSlot = 128;
+    if (static_cast<int>(uploads.size()) > (kMaxTextures - firstSlot)) {
+        LOG_ERROR("renderer: too many skin textures (%d)", static_cast<int>(uploads.size()));
         return;
     }
-    TextureUpload u = *upload;
-    if (!uploadTextures(191, &u, 1)) {
-        LOG_ERROR("renderer: could not upload skin texture");
-        return;
+    for (const TextureUpload& u : uploads) {
+        if (!u.rgba || u.width == 0 || u.height == 0) continue;
+        TextureUpload v = u;
+        if (!uploadTextures(firstSlot, &v, 1)) {
+            LOG_ERROR("renderer: could not upload skin texture");
+            return;
+        }
+        skinTexHandles_.push_back(dkMakeTextureHandle(firstSlot, 0));
+        ++firstSlot;
     }
-    skinTexHandle_ = dkMakeTextureHandle(191, 0);
     uiNeedsBarrier_ = true;
-    LOG_INFO("renderer: uploaded skin texture %ux%u", upload->width, upload->height);
+    LOG_INFO("renderer: uploaded %zu skin texture(s)", skinTexHandles_.size());
 }
 
 void Renderer::drawUiFrame(const UiFrame& frame) {
@@ -794,7 +799,11 @@ void Renderer::render(const Snapshot& snap, const UiFrame* overlay) {
         const RenderEntity& e = snap.playerBoxes[i];
         if (!e.visible) continue;
         Mat4 model = matTranslate(e.pos) * matRotateY(e.yaw) * matScale(e.half * 2.0f);
-        drawBox(viewProj, model, e.color, 0.0f, 0.0f, &drawIndex, e.useTexture ? skinTexHandle_ : 0);
+        uint32_t h = 0;
+        if (e.textureIndex >= 0 && e.textureIndex < static_cast<int>(skinTexHandles_.size())) {
+            h = skinTexHandles_[e.textureIndex];
+        }
+        drawBox(viewProj, model, e.color, 0.0f, 0.0f, &drawIndex, h);
     }
 
     // HUD overlay (crosshair, spawn menu, toast) on top of the 3D view.

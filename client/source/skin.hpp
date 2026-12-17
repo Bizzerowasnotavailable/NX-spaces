@@ -36,11 +36,13 @@ struct SkinDef {
     bool hasIcon = false;
     std::vector<uint8_t> iconRgba;
 
-    // Optional texture.png (Minecraft-style atlas), decoded as-is.
-    bool hasTexture = false;
-    uint32_t textureW = 0;
-    uint32_t textureH = 0;
-    std::vector<uint8_t> textureRgba;
+    // Optional textures: texture.png (legacy, index 0) or texture_0.png, texture_1.png, ...
+    struct SkinTexture {
+        uint32_t w = 0;
+        uint32_t h = 0;
+        std::vector<uint8_t> rgba;
+    };
+    std::vector<SkinTexture> textures;
 };
 
 bool loadSkin(const char* zipPath, SkinDef* out, std::string* err);

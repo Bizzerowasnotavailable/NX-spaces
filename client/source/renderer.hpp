@@ -57,7 +57,7 @@ public:
 
     // Sets the skin texture (Minecraft-style atlas) used for player skin boxes.
     // Pass nullptr to clear.
-    void setSkinTexture(const TextureUpload* upload);
+    void setSkinTextures(const std::vector<TextureUpload>& uploads);
 
 private:
     struct Uniforms {
@@ -117,8 +117,7 @@ private:
     DkMemBlock samplerDescMem_ = nullptr;
     DkGpuAddr samplerDescGpu_ = 0;
     TextureSlot textures_[kMaxTextures]{};
-    TextureSlot skinTex_{};
-    uint32_t skinTexHandle_ = 0;
+    std::vector<uint32_t> skinTexHandles_;
     int iconCount_ = 0;
     bool fontReady_ = false;
     bool uiNeedsBarrier_ = true;

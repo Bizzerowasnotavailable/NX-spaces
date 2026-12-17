@@ -38,7 +38,7 @@ struct RenderEntity {
     bool bob = false;
     bool tiles = false;
     bool glow = false;
-    bool useTexture = false;
+    int textureIndex = -1;
 };
 
 struct Snapshot {

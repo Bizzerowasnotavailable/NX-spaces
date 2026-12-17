@@ -69,14 +69,14 @@ bool parseModelText(const uint8_t* data, size_t size, std::vector<ModelBox>* box
             }
             return false;
         }
-        float texFlag = 0.0f;
+        int texIndex = 0;
         std::string extra;
         if (ss >> extra) {
             std::istringstream es(extra);
-            if (!(es >> texFlag)) {
+            if (!(es >> texIndex)) {
                 if (err) {
                     std::ostringstream os;
-                    os << "model line " << lineNo << ": useTexture must be 0 or 1";
+                    os << "model line " << lineNo << ": textureIndex must be an integer";
                     *err = os.str();
                 }
                 return false;
@@ -90,15 +90,16 @@ bool parseModelText(const uint8_t* data, size_t size, std::vector<ModelBox>* box
                 }
                 return false;
             }
-            if (texFlag != 0.0f && texFlag != 1.0f) {
+            if (texIndex < 0) {
                 if (err) {
                     std::ostringstream os;
-                    os << "model line " << lineNo << ": useTexture must be 0 or 1";
+                    os << "model line " << lineNo << ": textureIndex must be >= 0";
                     *err = os.str();
                 }
                 return false;
             }
-            box.useTexture = (texFlag > 0.5f);
+            // 0 = no texture; N (>=1) = texture N-1.
+            box.textureIndex = (texIndex > 0) ? (texIndex - 1) : -1;
         }
         if (sx <= 0.0f || sy <= 0.0f || sz <= 0.0f) {
             if (err) {

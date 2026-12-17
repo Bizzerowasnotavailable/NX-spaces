@@ -326,14 +326,18 @@ int main(int argc, char* argv[]) {
                     mutexUnlock(&shared.mutex);
 
                     renderer.setSky(mapDef->sky);
-                    if (skinDef && skinDef->hasTexture) {
-                        TextureUpload tu;
-                        tu.rgba = skinDef->textureRgba.data();
-                        tu.width = skinDef->textureW;
-                        tu.height = skinDef->textureH;
-                        renderer.setSkinTexture(&tu);
+                    if (skinDef) {
+                        std::vector<TextureUpload> tu;
+                        for (const SkinDef::SkinTexture& t : skinDef->textures) {
+                            TextureUpload u;
+                            u.rgba = t.rgba.data();
+                            u.width = t.w;
+                            u.height = t.h;
+                            tu.push_back(u);
+                        }
+                        renderer.setSkinTextures(tu);
                     } else {
-                        renderer.setSkinTexture(nullptr);
+                        renderer.setSkinTextures({});
                     }
                     sim = new Simulation(&shared, *mapDef, luaSource, sandbox, addons, skinDef);
                     if (!sim->start()) {
