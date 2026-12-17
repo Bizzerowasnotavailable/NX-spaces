@@ -1,0 +1,47 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tools:
+    name: Rust tools (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test pack tools
+        run: cargo test --manifest-path tools/nxspaces/Cargo.toml
+      - name: Build release pack tool
+        run: cargo build --release --manifest-path tools/nxspaces/Cargo.toml
+      - name: Validate base game
+        run: cargo run --release --manifest-path tools/nxspaces/Cargo.toml -- validate games/base_sandbox
+      - name: Upload pack tool
+        uses: actions/upload-artifact@v4
+        with:
+          name: nxspaces-${{ matrix.os }}
+          path: |
+            tools/nxspaces/target/release/nxspaces
+            tools/nxspaces/target/release/nxspaces.exe
+          if-no-files-found: ignore
+
+  switch:
+    name: Switch client (devkitPro)
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build NRO
+        run: make -C client -j"$(nproc)"
+      - name: Upload NRO
+        uses: actions/upload-artifact@v4
+        with:
+          name: NX-spaces-nro
+          path: client/NX-spaces.nro
