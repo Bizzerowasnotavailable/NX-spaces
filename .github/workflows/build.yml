@@ -38,6 +38,8 @@ jobs:
     container: devkitpro/devkita64:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install switch-curl portlib
+        run: pacman -S --noconfirm --needed switch-curl
       - name: Build NRO
         run: make -C client -j"$(nproc)"
       - name: Upload NRO
