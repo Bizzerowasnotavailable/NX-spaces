@@ -29,7 +29,7 @@ The v0.1.0 level was tested on a real Switch and ran fine.
 
 ### Install on a Switch
 
-1. Put `NX-spaces-v0.5.2.nro` on the SD card as `sdmc:/switch/NX-spaces.nro`.
+1. Put `NX-spaces-v0.5.2.nro` on the SD card as `sdmc:/switch/NX-spaces.nro`. (The current build is `dist/NX-spaces-v0.5.2.nro`; rename it to `NX-spaces.nro` on the SD card.)
 2. On the Switch, hold **R** while launching any installed game or app. Keep holding **R** until the homebrew menu opens. This is title override mode and gives the app enough memory for deko3d.
 3. Launch **NX-spaces** from the homebrew menu.
 4. The app opens on the Content Hub. Logs go to `sdmc:/switch/NX-spaces/log.txt` and stdout (visible with `nxlink`).
