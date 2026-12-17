@@ -114,6 +114,7 @@ private:
     TextureSlot textures_[kMaxTextures]{};
     int iconCount_ = 0;
     bool fontReady_ = false;
+    bool uiNeedsBarrier_ = true;
 
     Vec3 sky_{0.36f, 0.62f, 0.90f};
     bool ready_ = false;

@@ -81,6 +81,7 @@ constexpr DkVtxBufferState kVertexBufferState[] = {
 
 static_assert(kMaxDraws <= (1u << 16), "draw slot index overflow");
 static_assert(sizeof(UiVertex) == 32, "UiVertex must be tightly packed for the UI VBO");
+static_assert(sizeof(DkImageDescriptor) == 32 && sizeof(DkSamplerDescriptor) == 32, "descriptor size mismatch");
 
 } // namespace
 
@@ -358,9 +359,22 @@ bool Renderer::initUiResources() {
     imageDescGpu_ = dkMemBlockGetGpuAddr(imageDescMem_);
     samplerDescGpu_ = dkMemBlockGetGpuAddr(samplerDescMem_);
 
+    // One linear clamp sampler for the whole UI, written by the CPU into
+    // the GPU-visible descriptor memory.
+    DkSampler sampler;
+    dkSamplerDefaults(&sampler);
+    sampler.minFilter = DkFilter_Linear;
+    sampler.magFilter = DkFilter_Linear;
+    sampler.wrapMode[0] = DkWrapMode_ClampToEdge;
+    sampler.wrapMode[1] = DkWrapMode_ClampToEdge;
+    sampler.wrapMode[2] = DkWrapMode_ClampToEdge;
+    DkSamplerDescriptor* samplerDesc = static_cast<DkSamplerDescriptor*>(dkMemBlockGetCpuAddr(samplerDescMem_));
+    dkSamplerDescriptorInitialize(samplerDesc, &sampler);
+
     if (!loadFontTexture()) {
         return false;
     }
+    LOG_INFO("renderer: UI pipeline ready (%d texture slots)", kMaxTextures);
     return true;
 }
 
@@ -400,123 +414,103 @@ bool Renderer::uploadTextures(int firstSlot, const TextureUpload* uploads, int c
         LOG_ERROR("renderer: bad texture upload range");
         return false;
     }
-    if (!cmdbuf_ || !queue_ || !imageDescMem_ || !samplerDescMem_) {
+    if (!device_ || !queue_ || !imageDescMem_) {
         return false;
     }
 
+    // Wait until no frame uses the old texture memory or descriptors.
     dkQueueWaitIdle(queue_);
     for (int i = 0; i < count; ++i) {
         destroyTextureSlot(firstSlot + i);
     }
 
-    struct Pending {
-        int slot;
-        TextureUpload up;
-        uint32_t offset;
-    };
-    std::vector<Pending> pending;
-    pending.reserve(static_cast<size_t>(count));
-    size_t total = 0;
+    DkImageDescriptor* descBase = static_cast<DkImageDescriptor*>(dkMemBlockGetCpuAddr(imageDescMem_));
     for (int i = 0; i < count; ++i) {
         const TextureUpload& up = uploads[i];
+        int slot = firstSlot + i;
         if (!up.rgba || up.width == 0 || up.height == 0 || up.width > 2048 || up.height > 2048) {
-            LOG_ERROR("renderer: invalid texture upload at slot %d", firstSlot + i);
+            LOG_ERROR("renderer: invalid texture upload at slot %d", slot);
+            for (int j = 0; j < i; ++j) destroyTextureSlot(firstSlot + j);
+            uiNeedsBarrier_ = true;
             return false;
         }
         if ((up.width * 4u) % DK_IMAGE_LINEAR_STRIDE_ALIGNMENT != 0) {
             LOG_ERROR("renderer: texture width %u is not row-aligned", up.width);
+            for (int j = 0; j < i; ++j) destroyTextureSlot(firstSlot + j);
+            uiNeedsBarrier_ = true;
             return false;
         }
-        total = (total + 255u) & ~static_cast<size_t>(255u);
-        uint32_t offset = static_cast<uint32_t>(total);
-        total += static_cast<size_t>(up.width) * up.height * 4u;
-        pending.push_back({firstSlot + i, up, offset});
-    }
-    if (total == 0) return false;
-    total = (total + 4095u) & ~static_cast<size_t>(4095u);
 
-    DkMemBlockMaker memMaker;
-    dkMemBlockMakerDefaults(&memMaker, device_, static_cast<uint32_t>(total));
-    DkMemBlock staging = dkMemBlockCreate(&memMaker);
-    if (!staging) {
-        LOG_ERROR("renderer: could not create texture staging memory");
-        return false;
-    }
-    uint8_t* stageCpu = static_cast<uint8_t*>(dkMemBlockGetCpuAddr(staging));
-    DkGpuAddr stageGpu = dkMemBlockGetGpuAddr(staging);
+        // Pitch-linear image in CPU-visible memory. The CPU writes pixels
+        // directly where the GPU samples them: no staging buffer and no
+        // copy command are needed.
+        uint32_t pitch = up.width * 4u;
+        uint64_t bytes = static_cast<uint64_t>(pitch) * up.height;
+        if (bytes + 4095u > 0xFFFFFFFFull) {
+            LOG_ERROR("renderer: texture %ux%u is too large", up.width, up.height);
+            for (int j = 0; j < i; ++j) destroyTextureSlot(firstSlot + j);
+            uiNeedsBarrier_ = true;
+            return false;
+        }
+        uint32_t memSize = static_cast<uint32_t>((bytes + 4095u) & ~4095ull);
 
-    for (const Pending& p : pending) {
-        memcpy(stageCpu + p.offset, p.up.rgba, static_cast<size_t>(p.up.width) * p.up.height * 4u);
+        DkMemBlockMaker memMaker;
+        dkMemBlockMakerDefaults(&memMaker, device_, memSize);
+        memMaker.flags = DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached;
+        DkMemBlock mem = dkMemBlockCreate(&memMaker);
+        if (!mem) {
+            LOG_ERROR("renderer: could not create texture memory for slot %d", slot);
+            for (int j = 0; j < i; ++j) destroyTextureSlot(firstSlot + j);
+            uiNeedsBarrier_ = true;
+            return false;
+        }
+
+        uint8_t* dst = static_cast<uint8_t*>(dkMemBlockGetCpuAddr(mem));
+        const uint8_t* src = up.rgba;
+        for (uint32_t y = 0; y < up.height; ++y) {
+            memcpy(dst + static_cast<size_t>(y) * pitch, src + static_cast<size_t>(y) * pitch, pitch);
+        }
+        dkMemBlockFlushCpuCache(mem, 0, static_cast<uint32_t>(bytes));
 
         DkImageLayoutMaker layoutMaker;
         dkImageLayoutMakerDefaults(&layoutMaker, device_);
-        layoutMaker.flags = DkImageFlags_Usage2DEngine;
+        layoutMaker.flags = DkImageFlags_PitchLinear;
         layoutMaker.format = DkImageFormat_RGBA8_Unorm;
-        layoutMaker.dimensions[0] = p.up.width;
-        layoutMaker.dimensions[1] = p.up.height;
+        layoutMaker.dimensions[0] = up.width;
+        layoutMaker.dimensions[1] = up.height;
+        layoutMaker.pitchStride = pitch;
         DkImageLayout layout;
         dkImageLayoutInitialize(&layout, &layoutMaker);
-        uint64_t imgSize = dkImageLayoutGetSize(&layout);
-        uint32_t imgAlign = dkImageLayoutGetAlignment(&layout);
-        uint64_t aligned = (imgSize + imgAlign - 1u) & ~static_cast<uint64_t>(imgAlign - 1u);
-        uint32_t memSize = static_cast<uint32_t>((aligned + 4095u) & ~static_cast<uint64_t>(4095u));
 
-        dkMemBlockMakerDefaults(&memMaker, device_, memSize);
-        memMaker.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
-        DkMemBlock mem = dkMemBlockCreate(&memMaker);
-        if (!mem) {
-            LOG_ERROR("renderer: could not create texture memory for slot %d", p.slot);
-            dkMemBlockDestroy(staging);
-            for (const Pending& q : pending) destroyTextureSlot(q.slot);
-            return false;
-        }
-        textures_[p.slot].mem = mem;
-        dkImageInitialize(&textures_[p.slot].image, &layout, mem, 0);
-        textures_[p.slot].valid = true;
-    }
+        textures_[slot].mem = mem;
+        dkImageInitialize(&textures_[slot].image, &layout, mem, 0);
+        textures_[slot].valid = true;
 
-    dkCmdBufClear(cmdbuf_);
-    dkCmdBufAddMemory(cmdbuf_, cmdbufMem_, 0, kCmdMemSize);
-
-    DkSampler sampler;
-    dkSamplerDefaults(&sampler);
-    sampler.minFilter = DkFilter_Linear;
-    sampler.magFilter = DkFilter_Linear;
-    sampler.wrapMode[0] = DkWrapMode_ClampToEdge;
-    sampler.wrapMode[1] = DkWrapMode_ClampToEdge;
-    sampler.wrapMode[2] = DkWrapMode_ClampToEdge;
-    DkSamplerDescriptor samplerDesc;
-    dkSamplerDescriptorInitialize(&samplerDesc, &sampler);
-    dkCmdBufPushData(cmdbuf_, samplerDescGpu_, &samplerDesc, sizeof(samplerDesc));
-
-    for (const Pending& p : pending) {
         DkImageView view;
-        dkImageViewDefaults(&view, &textures_[p.slot].image);
-        DkImageDescriptor imgDesc;
-        dkImageDescriptorInitialize(&imgDesc, &view, false, false);
-        dkCmdBufPushData(cmdbuf_, imageDescGpu_ + static_cast<DkGpuAddr>(p.slot) * DK_IMAGE_DESCRIPTOR_ALIGNMENT, &imgDesc, sizeof(imgDesc));
-
-        DkCopyBuf src{stageGpu + p.offset, 0, 0};
-        DkImageRect rect{0, 0, 0, p.up.width, p.up.height, 1};
-        dkCmdBufCopyBufferToImage(cmdbuf_, &src, &view, &rect, 0);
+        dkImageViewDefaults(&view, &textures_[slot].image);
+        dkImageDescriptorInitialize(&descBase[slot], &view, false, false);
     }
 
-    DkCmdList list = dkCmdBufFinishList(cmdbuf_);
-    dkQueueSubmitCommands(queue_, list);
-    dkQueueWaitIdle(queue_);
-    dkMemBlockDestroy(staging);
+    // The descriptor table was written by the CPU. The next UI frame
+    // invalidates the texture and descriptor caches before it samples.
+    uiNeedsBarrier_ = true;
     return true;
 }
 
 bool Renderer::setHubIcons(const std::vector<TextureUpload>& icons) {
-    if (!ready_ && !queue_) return false;
+    if (!queue_) return false;
     int count = static_cast<int>(icons.size());
     if (count > kMaxTextures - 1) count = kMaxTextures - 1;
     if (count < 0) count = 0;
 
     dkQueueWaitIdle(queue_);
+    bool removed = false;
     for (int i = count; i < iconCount_; ++i) {
         destroyTextureSlot(1 + i);
+        removed = true;
+    }
+    if (removed) {
+        uiNeedsBarrier_ = true;
     }
     iconCount_ = count;
     if (count == 0) {
@@ -619,16 +613,25 @@ void Renderer::renderHub(const UiFrame& frame, Vec3 clearColor) {
         {0, 0, offsetof(UiVertex, r), DkVtxAttribSize_4x32, DkVtxAttribType_Float, 0},
     };
     const DkVtxBufferState vbState[] = {{sizeof(UiVertex), 0}};
-    dkCmdBufBindVtxBuffer(cmdbuf_, 0, uiVboGpu_, kUiVboSize);
     dkCmdBufBindVtxAttribState(cmdbuf_, attribs, 3);
     dkCmdBufBindVtxBufferState(cmdbuf_, vbState, 1);
     dkCmdBufBindImageDescriptorSet(cmdbuf_, imageDescGpu_, kMaxTextures);
     dkCmdBufBindSamplerDescriptorSet(cmdbuf_, samplerDescGpu_, 1);
 
+    if (uiNeedsBarrier_) {
+        // New image descriptors or texture pixels were written by the CPU.
+        // Make the GPU caches see them before the first draw.
+        dkCmdBufBarrier(cmdbuf_, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
+        uiNeedsBarrier_ = false;
+    }
+
     for (int i = 0; i < rangeCount; ++i) {
         const Range& r = ranges[i];
+        uint32_t byteOffset = r.first * static_cast<uint32_t>(sizeof(UiVertex));
+        uint32_t byteSize = r.count * static_cast<uint32_t>(sizeof(UiVertex));
+        dkCmdBufBindVtxBuffer(cmdbuf_, 0, uiVboGpu_ + byteOffset, byteSize);
         dkCmdBufBindTexture(cmdbuf_, DkStage_Fragment, 0, dkMakeTextureHandle(r.texture, 0));
-        dkCmdBufDraw(cmdbuf_, DkPrimitive_Triangles, r.count, 1, r.first, 0);
+        dkCmdBufDraw(cmdbuf_, DkPrimitive_Triangles, r.count, 1, 0, 0);
     }
 
     DkCmdList list = dkCmdBufFinishList(cmdbuf_);

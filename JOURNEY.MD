@@ -2,6 +2,29 @@
 
 This file records decisions, progress, test notes, and next steps for NX-spaces. Update it after each work session or hardware test.
 
+## 2026-12-17 - v0.2.1: UI render crash fix for Eden
+
+### Report
+
+- The user tested v0.2.0 in the Eden emulator and reported a crash. No log was attached yet.
+
+### What changed
+
+- **Texture upload path rewritten.** v0.2.0 decoded PNGs and sent them through a staging buffer with `dkCmdBufCopyBufferToImage` into block-linear GPU images, and wrote image/sampler descriptors with `dkCmdBufPushData`. v0.2.1 uses small pitch-linear RGBA8 images in CPU-visible memory (`DkImageFlags_PitchLinear`), writes pixels and descriptors directly from the CPU, flushes the CPU cache, and invalidates the image and descriptor caches with `dkCmdBufBarrier(..., DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors)` before the first UI draw. This matches the proven RetroArch deko3d UI texture path.
+- **Per-range vertex buffer binds.** Each UI draw now binds its exact vertex slice and draws with `firstVertex = 0` instead of using `firstVertex` offsets.
+- **Startup diagnostics.** Added log lines after UI pipeline setup and after the first hub and game frames, so `log.txt` shows where a crash happens.
+- Version bumped to 0.2.1 (Makefile, hub header text, README, dist).
+
+### Build status
+
+- Switch client builds cleanly on Windows devkitA64.
+- Output: `dist/NX-spaces-v0.2.1.nro`.
+- **Not yet tested in Eden or on Switch hardware.**
+
+### If it still crashes
+
+- Ask for the last lines of `sdmc:/switch/NX-spaces/log.txt` and the Eden log. The last startup line shows whether the crash is in pack scan, renderer init, font upload, icon upload, first hub frame, or game launch.
+
 ## 2026-12-17 - v0.2.0: Content Hub (user content platform)
 
 ### User feedback that changed the plan

@@ -177,7 +177,7 @@ void drawHeader(Canvas& c) {
     c.text(68, 10, "NX-SPACES", 2.0f, kWhite);
     c.text(386, 42, "CONTENT HUB", 1.0f, kTeal);
     drawTextRight(c, kScreenW - 48, 26, "OFFLINE SANDBOX PLATFORM", 1.0f, kTextDim);
-    drawTextRight(c, kScreenW - 48, 52, "V0.2.0", 1.0f, kTextFaint);
+    drawTextRight(c, kScreenW - 48, 52, "V0.2.1", 1.0f, kTextFaint);
 }
 
 void drawFooter(Canvas& c, const CatalogEntry* selected, int failed, int tab) {

@@ -10,13 +10,13 @@ A game pack is a `.nxgame` ZIP with a map, a PNG activity icon, sandboxed Lua lo
 
 ## Try the playtest build
 
-The current hub build is `dist/NX-spaces-v0.2.0.nro`. The earlier `dist/NX-spaces-v0.1.0.nro` had no hub and booted straight into the base level.
+The current hub build is `dist/NX-spaces-v0.2.1.nro`. The earlier `dist/NX-spaces-v0.1.0.nro` had no hub and booted straight into the base level. The `dist/NX-spaces-v0.2.0.nro` hub build crashed in the Eden emulator.
 
-The v0.1.0 level was tested on a real Switch and ran fine. The v0.2.0 hub build is not yet tested on hardware.
+The v0.1.0 level was tested on a real Switch and ran fine. The v0.2.1 hub build is not yet tested on hardware or in Eden; it changes the UI texture and descriptor path to address the v0.2.0 crash.
 
 ### Install on a Switch
 
-1. Put `NX-spaces-v0.2.0.nro` on the SD card as `sdmc:/switch/NX-spaces.nro`.
+1. Put `NX-spaces-v0.2.1.nro` on the SD card as `sdmc:/switch/NX-spaces.nro`.
 2. On the Switch, hold **R** while launching any installed game or app. Keep holding **R** until the homebrew menu opens. This is title override mode and gives the app enough memory for deko3d.
 3. Launch **NX-spaces** from the homebrew menu.
 4. The app opens on the Content Hub. Logs go to `sdmc:/switch/NX-spaces/log.txt` and stdout (visible with `nxlink`).
@@ -145,7 +145,7 @@ See [docs/FORMAT.md](docs/FORMAT.md) for the full reference.
 
 ## Current limits
 
-- The v0.2.0 hub build is not yet tested on real Switch hardware. v0.1.0 was tested and ran fine.
+- The v0.2.1 hub build is not yet tested on real Switch hardware or in Eden. v0.1.0 was tested and ran fine. v0.2.0 crashed in Eden.
 - Only the **Games** tab works. **Maps** and **Add-ons** are shown as "coming later".
 - Packs are local files. There is no in-app installer or downloader; copy `.nxgame` files to the SD card.
 - No PC SDK or visual editor yet. Games are authored as text files and packed with the CLI.

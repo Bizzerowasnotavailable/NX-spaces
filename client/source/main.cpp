@@ -97,6 +97,8 @@ int main(int argc, char* argv[]) {
 
     uint32_t frameCount = 0;
     u64 fpsTick = armGetSystemTick();
+    bool loggedHubFrame = false;
+    bool loggedGameFrame = false;
 
     while (running && appletMainLoop()) {
         padUpdate(&pad);
@@ -129,6 +131,7 @@ int main(int argc, char* argv[]) {
                         mode = Mode::Playing;
                         frameCount = 0;
                         fpsTick = armGetSystemTick();
+                        loggedGameFrame = false;
                         LOG_INFO("hub: launching pack '%s' (%s), session %d", entry.pack.title.c_str(),
                                  entry.pack.name.c_str(), sessionCount);
                         LOG_INFO("game controls: L-stick move, R-stick look, B jump, ZR sprint, A interact, X respawn, Minus hub, Plus exit");
@@ -140,6 +143,10 @@ int main(int argc, char* argv[]) {
             UiFrame frame;
             hub.buildFrame(catalog, &frame);
             renderer.renderHub(frame, hubClear);
+            if (!loggedHubFrame) {
+                LOG_INFO("hub: first frame presented");
+                loggedHubFrame = true;
+            }
             continue;
         }
 
@@ -156,6 +163,7 @@ int main(int argc, char* argv[]) {
                 sim = nullptr;
             }
             mode = Mode::Hub;
+            loggedHubFrame = false;
             hub.reset(catalog);
             continue;
         }
@@ -189,6 +197,10 @@ int main(int argc, char* argv[]) {
         }
 
         renderer.render(snap);
+        if (!loggedGameFrame) {
+            LOG_INFO("game: first frame presented");
+            loggedGameFrame = true;
+        }
         ++frameCount;
 
         u64 now = armGetSystemTick();
