@@ -47,7 +47,8 @@ This file records decisions, progress, test notes, and next steps for NX-spaces.
 
 - Rust: `cargo test` passes 3/3; `cargo build --release` succeeds; `nxspaces pack` and `info` succeed on the base game.
 - Switch client: builds cleanly with devkitA64 GCC 16.1.0, libnx 4.12.0, deko3d, minizip, zlib, and Lua 5.4.7.
-- Output: `client/NX-spaces.nro` and `dist/NX-spaces-v0.1.0.nro`, about 1.35 MB. Contains ROMFS game pack and compiled deko3d shaders.
+- Output: `client/NX-spaces.nro` and `dist/NX-spaces-v0.1.0.nro`, about 1.35 MB. Contains ROMFS game pack and compiled deko3d shaders. SHA-256 hashes are in `dist/SHA256SUMS`.
+- GitHub Actions run 50010195799 passed all four jobs: Rust tools tests/builds on Ubuntu, Windows, and macOS, plus the Switch NRO build in the devkitPro container.
 - **Not yet tested on real Switch hardware.** Emulator testing was not done either.
 
 ### Known risks to check on the first Switch test
