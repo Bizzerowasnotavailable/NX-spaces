@@ -212,6 +212,10 @@ class SkinMaker:
         editmenu.add_command(label="Select None", command=self.deselect, accelerator="Esc")
         menubar.add_cascade(label="Edit", menu=editmenu)
 
+        texmenu = tk.Menu(menubar, tearoff=0)
+        texmenu.add_command(label="Open Texture Painter", command=self.open_texture_painter)
+        menubar.add_cascade(label="Texture", menu=texmenu)
+
         self.root.config(menu=menubar)
 
         paned = ttk.PanedWindow(self.root, orient=tk.HORIZONTAL)
@@ -259,6 +263,13 @@ class SkinMaker:
         self._add_prop_row("Color R", "prop_r", 6)
         self._add_prop_row("Color G", "prop_g", 7)
         self._add_prop_row("Color B", "prop_b", 8)
+
+        # Use texture checkbox
+        self.prop_use_texture = tk.BooleanVar(value=False)
+        self.prop_use_texture.trace_add("write", lambda *_: self.on_prop_change("prop_use_texture"))
+        cb_frame = ttk.Frame(self.prop_frame)
+        cb_frame.pack(fill=tk.X, padx=8, pady=1)
+        ttk.Checkbutton(cb_frame, text="Use texture", variable=self.prop_use_texture).pack(side=tk.LEFT)
 
         btn_frame = ttk.Frame(self.prop_frame)
         btn_frame.pack(fill=tk.X, padx=8, pady=8)
@@ -394,6 +405,9 @@ class SkinMaker:
         self.selected_index = -1
         self._update_props()
         self.redraw()
+
+    def open_texture_painter(self):
+        TexturePainter(self.root)
 
     # ------------------------------------------------------------------
     # Coordinate conversion
@@ -681,6 +695,7 @@ class SkinMaker:
                 for attr in ["prop_x", "prop_y", "prop_z", "prop_sx", "prop_sy",
                              "prop_sz", "prop_r", "prop_g", "prop_b"]:
                     getattr(self, attr).set(0.0)
+                self.prop_use_texture.set(False)
                 return
             b = self.boxes[self.selected_index]
             self.prop_selected_label.config(text=f"Box {self.selected_index}")
@@ -693,6 +708,7 @@ class SkinMaker:
             self.prop_r.set(b.r)
             self.prop_g.set(b.g)
             self.prop_b.set(b.b)
+            self.prop_use_texture.set(b.use_texture)
         finally:
             self._updating_props = False
 
@@ -721,6 +737,8 @@ class SkinMaker:
                 b.g = max(0.0, min(1.0, self.prop_g.get()))
             elif attr == "prop_b":
                 b.b = max(0.0, min(1.0, self.prop_b.get()))
+            elif attr == "prop_use_texture":
+                b.use_texture = bool(self.prop_use_texture.get())
             b.clamp_to_bounds()
             self.redraw()
         except tk.TclError:
@@ -779,6 +797,148 @@ class SkinMaker:
         elif key == 'n':
             if event.state & 0x4:
                 self.new_file()
+
+
+class TexturePainter:
+    """A simple pixel painter for texture.png (Minecraft-style atlas)."""
+
+    def __init__(self, parent):
+        self.win = tk.Toplevel(parent)
+        self.win.title("NX-spaces Texture Painter")
+        self.win.geometry("720x760")
+
+        self.tex_w = 64
+        self.tex_h = 64
+        self.scale = 8
+        self.image = None
+        self.photo = None
+        self.tool = "brush"   # brush / eraser
+        self.brush_size = 1
+        self.color = (0, 0, 0, 255)
+        self._dragging = False
+
+        # Top toolbar
+        bar = ttk.Frame(self.win)
+        bar.pack(fill=tk.X, padx=4, pady=4)
+        ttk.Button(bar, text="New", command=self.new_texture).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="Open", command=self.open_texture).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="Save", command=self.save_texture).pack(side=tk.LEFT, padx=2)
+        ttk.Separator(bar, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=4)
+        ttk.Button(bar, text="Brush", command=lambda: self.set_tool("brush")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="Eraser", command=lambda: self.set_tool("eraser")).pack(side=tk.LEFT, padx=2)
+        ttk.Button(bar, text="Color", command=self.pick_color).pack(side=tk.LEFT, padx=2)
+        ttk.Label(bar, text="Size").pack(side=tk.LEFT, padx=2)
+        self.size_var = tk.IntVar(value=1)
+        ttk.Spinbox(bar, from_=1, to=16, textvariable=self.size_var, width=4).pack(side=tk.LEFT)
+        ttk.Button(bar, text="Clear", command=self.clear).pack(side=tk.LEFT, padx=2)
+
+        # Canvas
+        self.canvas = tk.Canvas(self.win, width=self.tex_w * self.scale,
+                                height=self.tex_h * self.scale,
+                                bg="#222222", highlightthickness=0)
+        self.canvas.pack(padx=4, pady=4)
+        self.canvas.bind("<Button-1>", self.on_press)
+        self.canvas.bind("<B1-Motion>", self.on_drag)
+        self.canvas.bind("<ButtonRelease-1>", self.on_release)
+
+        self.status = ttk.Label(self.win, text="New 64x64 texture")
+        self.status.pack(side=tk.BOTTOM, fill=tk.X)
+
+        self.new_texture()
+
+    def new_texture(self):
+        from PIL import Image
+        self.tex_w = 64
+        self.tex_h = 64
+        self.image = Image.new("RGBA", (self.tex_w, self.tex_h), (0, 0, 0, 0))
+        self.scale = 8
+        self.canvas.config(width=self.tex_w * self.scale, height=self.tex_h * self.scale)
+        self.refresh()
+        self.status.config(text="New 64x64 texture")
+
+    def open_texture(self):
+        from PIL import Image
+        path = filedialog.askopenfilename(
+            title="Open texture.png",
+            filetypes=[("PNG image", "*.png"), ("All files", "*.*")]
+        )
+        if not path:
+            return
+        try:
+            img = Image.open(path).convert("RGBA")
+            self.image = img
+            self.tex_w, self.tex_h = img.size
+            self.scale = max(1, 512 // max(self.tex_w, self.tex_h))
+            self.canvas.config(width=self.tex_w * self.scale,
+                              height=self.tex_h * self.scale)
+            self.refresh()
+            self.status.config(text=f"Opened {path} ({self.tex_w}x{self.tex_h})")
+        except Exception as exc:
+            messagebox.showerror("Open failed", str(exc))
+
+    def save_texture(self):
+        path = filedialog.asksaveasfilename(
+            title="Save texture.png",
+            defaultextension=".png",
+            filetypes=[("PNG image", "*.png"), ("All files", "*.*")]
+        )
+        if not path:
+            return
+        try:
+            self.image.save(path)
+            self.status.config(text=f"Saved {path}")
+        except Exception as exc:
+            messagebox.showerror("Save failed", str(exc))
+
+    def set_tool(self, tool):
+        self.tool = tool
+        self.status.config(text=f"Tool: {tool}")
+
+    def pick_color(self):
+        c = colorchooser.askcolor(title="Pick brush color")
+        if c[0]:
+            self.color = (int(c[0][0]), int(c[0][1]), int(c[0][2]), 255)
+
+    def clear(self):
+        from PIL import Image
+        self.image = Image.new("RGBA", (self.tex_w, self.tex_h), (0, 0, 0, 0))
+        self.refresh()
+
+    def _canvas_to_pixel(self, x, y):
+        px = x // self.scale
+        py = y // self.scale
+        px = max(0, min(self.tex_w - 1, px))
+        py = max(0, min(self.tex_h - 1, py))
+        return px, py
+
+    def paint_at(self, x, y):
+        from PIL import ImageDraw
+        px, py = self._canvas_to_pixel(x, y)
+        bs = max(1, self.size_var.get())
+        draw = ImageDraw.Draw(self.image)
+        col = (0, 0, 0, 0) if self.tool == "eraser" else self.color
+        r = bs // 2
+        draw.ellipse((px - r, py - r, px + r, py + r), fill=col)
+        self.refresh()
+
+    def on_press(self, event):
+        self._dragging = True
+        self.paint_at(event.x, event.y)
+
+    def on_drag(self, event):
+        if self._dragging:
+            self.paint_at(event.x, event.y)
+
+    def on_release(self, event):
+        self._dragging = False
+
+    def refresh(self):
+        from PIL import ImageTk
+        self.photo = ImageTk.PhotoImage(self.image.resize(
+            (self.tex_w * self.scale, self.tex_h * self.scale), Image.NEAREST))
+        self.canvas.delete("all")
+        self.canvas.create_image(0, 0, anchor=tk.NW, image=self.photo)
+
 
 
 def main():
