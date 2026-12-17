@@ -756,7 +756,7 @@ void Renderer::render(const Snapshot& snap, const UiFrame* overlay) {
     } else {
         // First-person camera at the player's eye position. camPitch is positive
         // looking down, clamped to -1.45..+1.45 radians by the simulation.
-        eye = snap.playerPos + Vec3{0.0f, 0.72f, 0.0f};
+        eye = snap.playerPos + Vec3{0.0f, 0.82f, 0.0f};
         float cp = cosf(snap.camPitch);
         float sp = sinf(snap.camPitch);
         Vec3 lookDir{-sinf(snap.camYaw) * cp, -sp, -cosf(snap.camYaw) * cp};

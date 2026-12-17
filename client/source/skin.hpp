@@ -10,7 +10,7 @@
 constexpr int MAX_SKINS = 32;
 constexpr uint32_t kSkinIconSize = 256;
 // Local height of the first-person camera above the skin's feet origin.
-constexpr float kSkinEyeHeight = 1.62f;
+constexpr float kSkinEyeHeight = 1.72f;
 // Player skin bounds limits in local coordinates (meters).
 constexpr float kSkinMaxHorizontal = 0.75f;
 constexpr float kSkinMinY = -0.01f;
