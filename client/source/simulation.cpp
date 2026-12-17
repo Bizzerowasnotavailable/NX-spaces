@@ -571,9 +571,11 @@ void Simulation::run() {
         pending.jump = pending.jump || shared_->input.jump;
         pending.interact = pending.interact || shared_->input.interact;
         pending.reset = pending.reset || shared_->input.reset;
+        pending.toggleCamera = pending.toggleCamera || shared_->input.toggleCamera;
         shared_->input.jump = false;
         shared_->input.interact = false;
         shared_->input.reset = false;
+        shared_->input.toggleCamera = false;
         mutexUnlock(&shared_->mutex);
 
         bool changed = processRequests();
@@ -584,6 +586,7 @@ void Simulation::run() {
             pending.jump = false;
             pending.interact = false;
             pending.reset = false;
+            pending.toggleCamera = false;
             accum -= kFixedDt;
             ++steps;
         }
@@ -645,6 +648,11 @@ void Simulation::step(const InputState& in, float dt) {
     camYaw_ -= in.lookX * kLookYawSpeed * dt;
     camPitch_ -= in.lookY * kLookPitchSpeed * dt;
     camPitch_ = clampf(camPitch_, kMinPitch, kMaxPitch);
+
+    if (in.toggleCamera) {
+        thirdPerson_ = !thirdPerson_;
+        LOG_INFO("camera: %s person", thirdPerson_ ? "third" : "first");
+    }
 
     if (in.reset) {
         respawn(true);
@@ -842,6 +850,7 @@ void Simulation::publish() {
     snap.camPitch = camPitch_;
     snap.grounded = grounded_;
     snap.holding = holding_;
+    snap.thirdPerson = thirdPerson_;
     snap.tick = tick_;
     snap.timeSec = timeSec_;
     snap.entityCount = static_cast<int>(entities_.size());
@@ -883,16 +892,19 @@ void Simulation::publish() {
         }
     }
 
-    // First-person player skin: local origin is at the feet, +Y up, facing -Z.
-    // Boxes that contain the eye point are skipped so the camera is never blocked.
+    // Player skin: local origin is at the feet, +Y up, facing -Z.
+    // In first person, boxes that contain the eye point are skipped so the
+    // camera is never blocked. In third person, all boxes are rendered.
     Vec3 feet = playerPos_ - Vec3{0.0f, kPlayerHalfY, 0.0f};
     for (const ModelBox& b : skinBoxes_) {
         if (snap.playerBoxCount >= MAX_SKIN_RENDER_BOXES) break;
-        const float margin = 0.02f;
-        if (fabsf(b.pos.x) < b.half.x + margin &&
-            fabsf(b.pos.y - kSkinEyeHeight) < b.half.y + margin &&
-            fabsf(b.pos.z) < b.half.z + margin) {
-            continue;
+        if (!thirdPerson_) {
+            const float margin = 0.02f;
+            if (fabsf(b.pos.x) < b.half.x + margin &&
+                fabsf(b.pos.y - kSkinEyeHeight) < b.half.y + margin &&
+                fabsf(b.pos.z) < b.half.z + margin) {
+                continue;
+            }
         }
         Vec3 rel = rotateY(b.pos, playerYaw_);
         RenderEntity& r = snap.playerBoxes[snap.playerBoxCount++];

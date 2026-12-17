@@ -706,15 +706,37 @@ void Renderer::render(const Snapshot& snap, const UiFrame* overlay) {
     dkCmdBufBindVtxBufferState(cmdbuf_, kVertexBufferState, 1);
     dkCmdBufBindIdxBuffer(cmdbuf_, DkIdxFormat_Uint16, idxGpu_);
 
-    // First-person camera at the player's eye position. camPitch is positive
-    // looking down, clamped to -1.45..+1.45 radians by the simulation.
-    Vec3 eye = snap.playerPos + Vec3{0.0f, 0.72f, 0.0f};
-    float cp = cosf(snap.camPitch);
-    float sp = sinf(snap.camPitch);
-    Vec3 lookDir{-sinf(snap.camYaw) * cp, -sp, -cosf(snap.camYaw) * cp};
-    Mat4 view = matLookAtRH(eye, eye + lookDir, Vec3{0.0f, 1.0f, 0.0f});
-    Mat4 proj = matPerspectiveRH_ZO(60.0f * 0.0174532925f, static_cast<float>(kFbWidth) / static_cast<float>(kFbHeight), 0.1f, 200.0f);
-    Mat4 viewProj = proj * view;
+    // Camera setup. First person: eye at player's eye position, looking where
+    // the player faces. Third person: camera behind and above the player,
+    // looking at the player's back.
+    Vec3 eye;
+    Vec3 lookAt;
+    Mat4 viewProj;
+    if (snap.thirdPerson) {
+        // Third person: camera behind player, looking at their back.
+        const float kCamDist = 3.0f;
+        const float kCamHeight = 1.2f;
+        float cp = cosf(snap.camPitch);
+        float sp = sinf(snap.camPitch);
+        Vec3 forward{-sinf(snap.camYaw) * cp, -sp, -cosf(snap.camYaw) * cp};
+        // Camera sits behind the player (opposite of forward) and above.
+        eye = snap.playerPos + Vec3{0.0f, kCamHeight, 0.0f} - forward * kCamDist;
+        // Look at the player's head/upper body.
+        lookAt = snap.playerPos + Vec3{0.0f, 0.9f, 0.0f};
+        Mat4 view = matLookAtRH(eye, lookAt, Vec3{0.0f, 1.0f, 0.0f});
+        Mat4 proj = matPerspectiveRH_ZO(60.0f * 0.0174532925f, static_cast<float>(kFbWidth) / static_cast<float>(kFbHeight), 0.1f, 200.0f);
+        viewProj = proj * view;
+    } else {
+        // First-person camera at the player's eye position. camPitch is positive
+        // looking down, clamped to -1.45..+1.45 radians by the simulation.
+        eye = snap.playerPos + Vec3{0.0f, 0.72f, 0.0f};
+        float cp = cosf(snap.camPitch);
+        float sp = sinf(snap.camPitch);
+        Vec3 lookDir{-sinf(snap.camYaw) * cp, -sp, -cosf(snap.camYaw) * cp};
+        Mat4 view = matLookAtRH(eye, eye + lookDir, Vec3{0.0f, 1.0f, 0.0f});
+        Mat4 proj = matPerspectiveRH_ZO(60.0f * 0.0174532925f, static_cast<float>(kFbWidth) / static_cast<float>(kFbHeight), 0.1f, 200.0f);
+        viewProj = proj * view;
+    }
 
     uint32_t drawIndex = 0;
     float t = snap.timeSec;

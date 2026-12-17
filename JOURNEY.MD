@@ -2,6 +2,28 @@
 
 This file records decisions, progress, test notes, and next steps for NX-spaces. Update it after each work session or hardware test.
 
+## 2026-12-17 - v0.5.2+: R3 camera toggle, online fetch fix
+
+### User request
+
+- Add 1st/3rd person camera switching using R3 (right stick click).
+- Fix GitHub content fetching so it doesn't hang in Eden.
+
+### Implementation
+
+- **1st/3rd person switching (`simulation.hpp/.cpp`, `main.cpp`, `renderer.cpp`):** `InputState.toggleCamera` + `Snapshot.thirdPerson` + `Simulation.thirdPerson_` state. Pressing R3 (`HidNpadButton_StickR`) flips `thirdPerson_`. In first person: camera at eye position (0.72 above player center), look direction from camYaw/camPitch, eye-occluding skin boxes skipped. In third person: camera behind and above player (3.0 units back, 1.2 units up), looking at player's upper body (y=0.9), all skin boxes rendered. Toast shows "First person"/"Third person" on toggle. Control hints updated. Input flag follows the same read-and-clear pattern as jump/interact/reset.
+- **Online fetch fix (`online.cpp`):** Replaced blocking `mbedtls_net_connect()` with manual non-blocking connect + `select()` with 15-second timeout. Uses `getaddrinfo` + `socket` + `connect(O_NONBLOCK)` + `select()` + `getsockopt(SO_ERROR)`, then sets socket back to blocking for mbedtls. Handshake iteration cap (~30 seconds) and read timeout (15 seconds) already in place. Fetch will now timeout and report an error instead of hanging forever in emulators or on networks where external HTTPS is unavailable.
+
+### Build and test status
+
+- Windows Switch build passes (`scripts/build-windows.ps1`).
+- Eden startup check: client starts, catalog scans all content, hub presents first frame, online fetch starts (times out in short Eden sessions as expected).
+
+### Next steps
+
+1. User playtest of 1st/3rd person toggle in Eden or on Switch.
+2. User playtest of skins in first and third person.
+
 ## 2026-12-17 - v0.5.2: player skins (.nxskin)
 
 ### User request

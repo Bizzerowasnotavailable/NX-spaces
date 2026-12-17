@@ -25,6 +25,7 @@ struct InputState {
     bool sprint = false;
     bool interact = false;
     bool reset = false;
+    bool toggleCamera = false;
 };
 
 struct RenderEntity {
@@ -47,6 +48,7 @@ struct Snapshot {
     float camPitch = 0.0f;
     bool grounded = false;
     bool holding = false;
+    bool thirdPerson = false;
     uint32_t tick = 0;
     float timeSec = 0.0f;
     int entityCount = 0;
@@ -174,6 +176,7 @@ private:
     float playerYaw_ = 0.0f;
     float camYaw_ = 0.0f;
     float camPitch_ = 0.0f;
+    bool thirdPerson_ = false;
     bool grounded_ = false;
 
     bool holding_ = false;

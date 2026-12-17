@@ -192,6 +192,7 @@ int main(int argc, char* argv[]) {
     bool menuPrevDown = false;
     int menuHoldUp = 0;
     int menuHoldDown = 0;
+    bool gameThirdPerson = false;
 
     auto setToast = [&](const std::string& msg, bool error) {
         hud.toast = msg;
@@ -200,7 +201,7 @@ int main(int argc, char* argv[]) {
     };
 
     LOG_INFO("hub controls: D-pad/stick select, A launch/download/equip skin, Y search, X check online, L/R page, ZL/ZR tab, + exit");
-    LOG_INFO("game controls: L-stick move, R-stick look, B jump, ZR sprint, A interact/grab, X respawn, Y spawn menu (maps), Minus hub, Plus exit");
+    LOG_INFO("game controls: L-stick move, R-stick look, B jump, ZR sprint, A interact/grab, X respawn, Y spawn menu (maps), R3 toggle 1st/3rd person, Minus hub, Plus exit");
     LOG_INFO("spawn menu controls (sandbox maps only): Y open/close, Up/Down select, A spawn, B close, X clear all");
     LOG_INFO("map object controls (sandbox maps only): A grab/drop the object you look at, X respawn");
 
@@ -332,6 +333,7 @@ int main(int argc, char* argv[]) {
                         hud.sandbox = sandbox;
                         snapBuf.reset(new Snapshot());
                         toastFrames = 0;
+                        gameThirdPerson = false;
                         menuPrevUp = menuPrevDown = false;
                         menuHoldUp = menuHoldDown = 0;
                         if (sandbox) {
@@ -341,7 +343,7 @@ int main(int argc, char* argv[]) {
                         LOG_INFO("hub: launching %s '%s' (%s), session %d, skin '%s'",
                                  sandbox ? "map" : "pack", launchTitle.c_str(), launchId.c_str(), sessionCount,
                                  skinDef ? skinDef->name.c_str() : "none");
-                        LOG_INFO("game controls: L-stick move, R-stick look, B jump, ZR sprint, A interact/grab, X respawn, Y spawn menu (maps), Minus hub, Plus exit");
+                        LOG_INFO("game controls: L-stick move, R-stick look, B jump, ZR sprint, A interact/grab, X respawn, Y spawn menu (maps), R3 toggle 1st/3rd person, Minus hub, Plus exit");
                     }
                 }
                 continue;
@@ -375,6 +377,11 @@ int main(int argc, char* argv[]) {
             hub.setEquippedSkin(equippedSkinName);
             hub.reset(catalog);
             continue;
+        }
+        if (down & HidNpadButton_StickR) {
+            mutexLock(&shared.mutex);
+            shared.input.toggleCamera = true;
+            mutexUnlock(&shared.mutex);
         }
 
         if (toastFrames > 0) {
@@ -494,6 +501,12 @@ int main(int argc, char* argv[]) {
         hud.spawnedTotal = snap.spawnedTotal;
         hud.holding = snap.holding;
         memcpy(hud.spawnedByAddon, snap.spawnedByAddon, sizeof(hud.spawnedByAddon));
+
+        if (snap.thirdPerson != gameThirdPerson) {
+            gameThirdPerson = snap.thirdPerson;
+            setToast(gameThirdPerson ? "Third person" : "First person", false);
+            LOG_INFO("camera: %s person", gameThirdPerson ? "third" : "first");
+        }
 
         buildGameHudFrame(catalog, hud, &overlay);
         renderer.render(snap, &overlay);
