@@ -55,6 +55,10 @@ public:
     // Replaces icon textures 1..N. Texture 0 is always the UI font atlas.
     bool setHubIcons(const std::vector<TextureUpload>& icons);
 
+    // Sets the skin texture (Minecraft-style atlas) used for player skin boxes.
+    // Pass nullptr to clear.
+    void setSkinTexture(const TextureUpload* upload);
+
 private:
     struct Uniforms {
         float viewProj[16];
@@ -75,7 +79,7 @@ private:
     bool loadFontTexture();
     bool uploadTextures(int firstSlot, const TextureUpload* uploads, int count);
     void destroyTextureSlot(int slot);
-    void drawBox(const Mat4& viewProj, const Mat4& model, Vec3 color, float glow, float tiles, uint32_t* drawIndex);
+    void drawBox(const Mat4& viewProj, const Mat4& model, Vec3 color, float glow, float tiles, uint32_t* drawIndex, uint32_t textureHandle = 0);
     void drawUiFrame(const UiFrame& frame);
 
     DkDevice device_ = nullptr;
@@ -113,6 +117,8 @@ private:
     DkMemBlock samplerDescMem_ = nullptr;
     DkGpuAddr samplerDescGpu_ = 0;
     TextureSlot textures_[kMaxTextures]{};
+    TextureSlot skinTex_{};
+    uint32_t skinTexHandle_ = 0;
     int iconCount_ = 0;
     bool fontReady_ = false;
     bool uiNeedsBarrier_ = true;

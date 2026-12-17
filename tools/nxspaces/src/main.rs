@@ -9,7 +9,7 @@ const OPTIONAL: [&str; 1] = ["pack.ini"];
 const ADDON_REQUIRED: [&str; 1] = ["model.nxmodel"];
 const ADDON_OPTIONAL: [&str; 2] = ["addon.ini", "icon.png"];
 const SKIN_REQUIRED: [&str; 1] = ["model.nxmodel"];
-const SKIN_OPTIONAL: [&str; 2] = ["skin.ini", "icon.png"];
+const SKIN_OPTIONAL: [&str; 3] = ["skin.ini", "icon.png", "texture.png"];
 const MAX_ENTITIES: usize = 256;
 const MAX_NAME: usize = 31;
 const MAX_PNG: usize = 4 * 1024 * 1024;
@@ -946,6 +946,12 @@ fn validate_skin_files(files: &BTreeMap<String, Vec<u8>>) -> Result<SkinSummary,
         }
         None => None,
     };
+    if let Some(png) = files.get("texture.png") {
+        if png.len() > MAX_PNG {
+            return Err("texture.png is too large (max 4 MB)".into());
+        }
+        validate_png_named(png, "texture.png")?;
+    }
     Ok(SkinSummary { boxes, icon, meta })
 }
 

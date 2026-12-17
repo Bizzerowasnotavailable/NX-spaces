@@ -318,6 +318,15 @@ int main(int argc, char* argv[]) {
                     mutexUnlock(&shared.mutex);
 
                     renderer.setSky(mapDef->sky);
+                    if (skinDef && skinDef->hasTexture) {
+                        TextureUpload tu;
+                        tu.rgba = skinDef->textureRgba.data();
+                        tu.width = skinDef->textureW;
+                        tu.height = skinDef->textureH;
+                        renderer.setSkinTexture(&tu);
+                    } else {
+                        renderer.setSkinTexture(nullptr);
+                    }
                     sim = new Simulation(&shared, *mapDef, luaSource, sandbox, addons, skinDef);
                     if (!sim->start()) {
                         LOG_ERROR("hub: simulation failed to start for '%s'", launchId.c_str());

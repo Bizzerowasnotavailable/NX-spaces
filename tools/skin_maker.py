@@ -148,7 +148,7 @@ VIEW_TOP = View("Top", 'x', 'z', v_flip=True)
 # Side: Z horizontal, Y vertical
 VIEW_SIDE = View("Side", 'z', 'y')
 # Bottom: X horizontal, Z vertical
-VIEW_BOTTOM = View("Bottom", 'x', 'z')
+VIEW_BOTTOM = View("Bottom", 'x', 'z', h_flip=True, v_flip=True)
 # Left: Z horizontal, Y vertical (from -X looking +X)
 VIEW_LEFT = View("Left", 'z', 'y', h_flip=True)
 # Right: Z horizontal, Y vertical
@@ -345,10 +345,12 @@ class SkinMaker:
     # ------------------------------------------------------------------
     def _add_default_boxes(self):
         self.boxes = [
-            Box(-0.11, 0.42, 0, 0.16, 0.84, 0.20, 0.16, 0.18, 0.24),
-            Box(0.11, 0.42, 0, 0.16, 0.84, 0.20, 0.16, 0.18, 0.24),
-            Box(0, 1.16, 0, 0.46, 0.64, 0.26, 0.92, 0.48, 0.16),
-            Box(0, 1.68, 0, 0.32, 0.28, 0.30, 0.88, 0.68, 0.52),
+            Box(-0.125, 0.32, 0, 0.25, 0.64, 0.28, 0.18, 0.20, 0.24),
+            Box(0.125, 0.32, 0, 0.25, 0.64, 0.28, 0.18, 0.20, 0.24),
+            Box(0, 0.92, 0, 0.56, 0.56, 0.28, 0.22, 0.30, 0.50),
+            Box(-0.405, 0.92, 0, 0.25, 0.56, 0.28, 0.18, 0.20, 0.24),
+            Box(0.405, 0.92, 0, 0.25, 0.56, 0.28, 0.18, 0.20, 0.24),
+            Box(0, 1.40, 0, 0.34, 0.30, 0.32, 0.88, 0.70, 0.55),
         ]
         self.selected_index = -1
 

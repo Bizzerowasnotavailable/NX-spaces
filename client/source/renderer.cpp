@@ -26,41 +26,41 @@ constexpr uint32_t kMaxUiVerts = kUiVboSize / 32;
 struct Vertex {
     float pos[3];
     float normal[3];
+    float uv[2];
 };
 
 constexpr Vertex kCubeVertices[24] = {
     // +Z
-    {{-0.5f, -0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}},
-    {{0.5f, -0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}},
-    {{0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}},
-    {{-0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}},
+    {{-0.5f, -0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}},
+    {{0.5f, -0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}},
+    {{0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}},
+    {{-0.5f, 0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}},
     // -Z
-    {{0.5f, -0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}},
-    {{-0.5f, -0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}},
-    {{-0.5f, 0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}},
-    {{0.5f, 0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}},
+    {{0.5f, -0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}, {1.0f, 0.0f}},
+    {{-0.5f, -0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f}},
+    {{-0.5f, 0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}, {0.0f, 1.0f}},
+    {{0.5f, 0.5f, -0.5f}, {0.0f, 0.0f, -1.0f}, {1.0f, 1.0f}},
     // +X
-    {{0.5f, -0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}},
-    {{0.5f, -0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}},
-    {{0.5f, 0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}},
-    {{0.5f, 0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}},
+    {{0.5f, -0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f}},
+    {{0.5f, -0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}, {1.0f, 0.0f}},
+    {{0.5f, 0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}, {1.0f, 1.0f}},
+    {{0.5f, 0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f}},
     // -X
-    {{-0.5f, -0.5f, -0.5f}, {-1.0f, 0.0f, 0.0f}},
-    {{-0.5f, -0.5f, 0.5f}, {-1.0f, 0.0f, 0.0f}},
-    {{-0.5f, 0.5f, 0.5f}, {-1.0f, 0.0f, 0.0f}},
-    {{-0.5f, 0.5f, -0.5f}, {-1.0f, 0.0f, 0.0f}},
+    {{-0.5f, -0.5f, -0.5f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 0.0f}},
+    {{-0.5f, -0.5f, 0.5f}, {-1.0f, 0.0f, 0.0f}, {1.0f, 0.0f}},
+    {{-0.5f, 0.5f, 0.5f}, {-1.0f, 0.0f, 0.0f}, {1.0f, 1.0f}},
+    {{-0.5f, 0.5f, -0.5f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f}},
     // +Y
-    {{-0.5f, 0.5f, 0.5f}, {0.0f, 1.0f, 0.0f}},
-    {{0.5f, 0.5f, 0.5f}, {0.0f, 1.0f, 0.0f}},
-    {{0.5f, 0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}},
-    {{-0.5f, 0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}},
+    {{-0.5f, 0.5f, 0.5f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}},
+    {{0.5f, 0.5f, 0.5f}, {0.0f, 1.0f, 0.0f}, {1.0f, 0.0f}},
+    {{0.5f, 0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}, {1.0f, 1.0f}},
+    {{-0.5f, 0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}, {0.0f, 1.0f}},
     // -Y
-    {{-0.5f, -0.5f, -0.5f}, {0.0f, -1.0f, 0.0f}},
-    {{0.5f, -0.5f, -0.5f}, {0.0f, -1.0f, 0.0f}},
-    {{0.5f, -0.5f, 0.5f}, {0.0f, -1.0f, 0.0f}},
-    {{-0.5f, -0.5f, 0.5f}, {0.0f, -1.0f, 0.0f}},
+    {{-0.5f, -0.5f, -0.5f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f}},
+    {{0.5f, -0.5f, -0.5f}, {0.0f, -1.0f, 0.0f}, {1.0f, 0.0f}},
+    {{0.5f, -0.5f, 0.5f}, {0.0f, -1.0f, 0.0f}, {1.0f, 1.0f}},
+    {{-0.5f, -0.5f, 0.5f}, {0.0f, -1.0f, 0.0f}, {0.0f, 1.0f}},
 };
-
 constexpr uint16_t kCubeIndices[36] = {
     0, 1, 2, 0, 2, 3,
     4, 5, 6, 4, 6, 7,
@@ -73,6 +73,7 @@ constexpr uint16_t kCubeIndices[36] = {
 constexpr DkVtxAttribState kVertexAttribState[] = {
     {0, 0, offsetof(Vertex, pos), DkVtxAttribSize_3x32, DkVtxAttribType_Float, 0},
     {0, 0, offsetof(Vertex, normal), DkVtxAttribSize_3x32, DkVtxAttribType_Float, 0},
+    {0, 0, offsetof(Vertex, uv), DkVtxAttribSize_2x32, DkVtxAttribType_Float, 0},
 };
 
 constexpr DkVtxBufferState kVertexBufferState[] = {
@@ -312,7 +313,7 @@ void Renderer::shutdown() {
     }
 }
 
-void Renderer::drawBox(const Mat4& viewProj, const Mat4& model, Vec3 color, float glow, float tiles, uint32_t* drawIndex) {
+void Renderer::drawBox(const Mat4& viewProj, const Mat4& model, Vec3 color, float glow, float tiles, uint32_t* drawIndex, uint32_t textureHandle) {
     if (*drawIndex >= kMaxDraws) {
         return;
     }
@@ -329,12 +330,15 @@ void Renderer::drawBox(const Mat4& viewProj, const Mat4& model, Vec3 color, floa
     u.color[3] = 1.0f;
     u.params[0] = glow;
     u.params[1] = tiles;
-    u.params[2] = 0.0f;
+    u.params[2] = textureHandle != 0 ? 1.0f : 0.0f;
     u.params[3] = 0.0f;
 
     dkCmdBufPushConstants(cmdbuf_, addr, kUboStride, 0, sizeof(Uniforms), &u);
     dkCmdBufBindUniformBuffer(cmdbuf_, DkStage_Vertex, 0, addr, kUboStride);
     dkCmdBufBindUniformBuffer(cmdbuf_, DkStage_Fragment, 0, addr, kUboStride);
+    if (textureHandle != 0) {
+        dkCmdBufBindTexture(cmdbuf_, DkStage_Fragment, 0, textureHandle);
+    }
     dkCmdBufDrawIndexed(cmdbuf_, DkPrimitive_Triangles, 36, 1, 0, 0, 0);
 }
 
@@ -525,6 +529,27 @@ bool Renderer::setHubIcons(const std::vector<TextureUpload>& icons) {
     return true;
 }
 
+void Renderer::setSkinTexture(const TextureUpload* upload) {
+    if (!queue_) return;
+    dkQueueWaitIdle(queue_);
+    if (textures_[191].valid) {
+        destroyTextureSlot(191);
+        uiNeedsBarrier_ = true;
+    }
+    skinTexHandle_ = 0;
+    if (!upload || !upload->rgba || upload->width == 0 || upload->height == 0) {
+        return;
+    }
+    TextureUpload u = *upload;
+    if (!uploadTextures(191, &u, 1)) {
+        LOG_ERROR("renderer: could not upload skin texture");
+        return;
+    }
+    skinTexHandle_ = dkMakeTextureHandle(191, 0);
+    uiNeedsBarrier_ = true;
+    LOG_INFO("renderer: uploaded skin texture %ux%u", upload->width, upload->height);
+}
+
 void Renderer::drawUiFrame(const UiFrame& frame) {
     struct Range {
         uint32_t texture;
@@ -702,9 +727,11 @@ void Renderer::render(const Snapshot& snap, const UiFrame* overlay) {
     dkCmdBufBindDepthStencilState(cmdbuf_, &depthState);
 
     dkCmdBufBindVtxBuffer(cmdbuf_, 0, vtxGpu_, kVertexMemSize);
-    dkCmdBufBindVtxAttribState(cmdbuf_, kVertexAttribState, 2);
+    dkCmdBufBindVtxAttribState(cmdbuf_, kVertexAttribState, 3);
     dkCmdBufBindVtxBufferState(cmdbuf_, kVertexBufferState, 1);
     dkCmdBufBindIdxBuffer(cmdbuf_, DkIdxFormat_Uint16, idxGpu_);
+    dkCmdBufBindImageDescriptorSet(cmdbuf_, imageDescGpu_, kMaxTextures);
+    dkCmdBufBindSamplerDescriptorSet(cmdbuf_, samplerDescGpu_, 1);
 
     // Camera setup. First person: eye at player's eye position, looking where
     // the player faces. Third person: camera behind and above the player,
@@ -767,7 +794,7 @@ void Renderer::render(const Snapshot& snap, const UiFrame* overlay) {
         const RenderEntity& e = snap.playerBoxes[i];
         if (!e.visible) continue;
         Mat4 model = matTranslate(e.pos) * matRotateY(e.yaw) * matScale(e.half * 2.0f);
-        drawBox(viewProj, model, e.color, 0.0f, 0.0f, &drawIndex);
+        drawBox(viewProj, model, e.color, 0.0f, 0.0f, &drawIndex, skinTexHandle_);
     }
 
     // HUD overlay (crosshair, spawn menu, toast) on top of the 3D view.

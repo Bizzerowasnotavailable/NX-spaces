@@ -2,6 +2,7 @@
 
 layout (location = 0) in vec3 inWorldPos;
 layout (location = 1) in vec3 inNormal;
+layout (location = 2) in vec2 inUV;
 
 layout (location = 0) out vec4 outColor;
 
@@ -12,6 +13,8 @@ layout (std140, binding = 0) uniform Frame
     vec4 color;
     vec4 params;
 } u;
+
+layout (binding = 0) uniform sampler2D texture0;
 
 void main()
 {
@@ -31,6 +34,11 @@ void main()
         vec2 fine = abs(fract(inWorldPos.xz * 0.5) - 0.5);
         float line = smoothstep(0.46, 0.495, max(fine.x, fine.y));
         base *= 1.0 - 0.10 * line;
+    }
+
+    if (u.params.z > 0.5) {
+        vec4 t = texture(texture0, inUV);
+        base = t.rgb * u.color.rgb;
     }
 
     // A little rim light keeps edges readable in the shadowed faces.
