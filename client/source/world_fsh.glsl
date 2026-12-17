@@ -38,7 +38,7 @@ void main()
 
     if (u.params.z > 0.5) {
         vec4 t = texture(texture0, inUV);
-        base = t.rgb * u.color.rgb;
+        base = t.rgb;
     }
 
     // A little rim light keeps edges readable in the shadowed faces.
