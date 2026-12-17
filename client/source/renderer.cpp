@@ -14,9 +14,9 @@ constexpr uint32_t kFbHeight = 720;
 constexpr uint32_t kFbNum = 2;
 
 constexpr uint32_t kCodeMemSize = 64 * 1024;
-constexpr uint32_t kCmdMemSize = 512 * 1024;
+constexpr uint32_t kCmdMemSize = 1024 * 1024;
 constexpr uint32_t kUboStride = DK_UNIFORM_BUF_ALIGNMENT; // 256
-constexpr uint32_t kMaxDraws = MAX_ENTITIES + 8;
+constexpr uint32_t kMaxDraws = MAX_ENTITIES + MAX_ADDON_RENDER_BOXES + MAX_SKIN_RENDER_BOXES + 8;
 constexpr uint32_t kUboMemSize = ((kUboStride * kMaxDraws) + 4095) & ~4095u;
 constexpr uint32_t kVertexMemSize = 4096;
 constexpr uint32_t kIndexMemSize = 4096;
@@ -349,8 +349,9 @@ bool Renderer::initUiResources() {
     }
     uiVboGpu_ = dkMemBlockGetGpuAddr(uiVboMem_);
 
-    dkMemBlockMakerDefaults(&memMaker, device_, 4096);
+    dkMemBlockMakerDefaults(&memMaker, device_, 8192);
     imageDescMem_ = dkMemBlockCreate(&memMaker);
+    dkMemBlockMakerDefaults(&memMaker, device_, 4096);
     samplerDescMem_ = dkMemBlockCreate(&memMaker);
     if (!imageDescMem_ || !samplerDescMem_) {
         LOG_ERROR("renderer: could not create descriptor memory");
@@ -524,34 +525,7 @@ bool Renderer::setHubIcons(const std::vector<TextureUpload>& icons) {
     return true;
 }
 
-void Renderer::renderHub(const UiFrame& frame, Vec3 clearColor) {
-    if (!ready_ || !fontReady_) {
-        return;
-    }
-
-    // Keep at most one frame in flight before touching the UI vertex buffer.
-    dkQueueWaitIdle(queue_);
-    int slot = dkQueueAcquireImage(queue_, swapchain_);
-    if (slot < 0 || slot >= static_cast<int>(kFbNum)) {
-        return;
-    }
-
-    dkCmdBufClear(cmdbuf_);
-    dkCmdBufAddMemory(cmdbuf_, cmdbufMem_, 0, kCmdMemSize);
-
-    DkImageView colorView;
-    dkImageViewDefaults(&colorView, &framebuffers_[slot]);
-    DkImageView depthView;
-    dkImageViewDefaults(&depthView, &depthImage_);
-    dkCmdBufBindRenderTarget(cmdbuf_, &colorView, &depthView);
-
-    DkViewport viewport = {0.0f, 0.0f, static_cast<float>(kFbWidth), static_cast<float>(kFbHeight), 0.0f, 1.0f};
-    DkScissor scissor = {0, 0, kFbWidth, kFbHeight};
-    dkCmdBufSetViewports(cmdbuf_, 0, &viewport, 1);
-    dkCmdBufSetScissors(cmdbuf_, 0, &scissor, 1);
-    dkCmdBufClearColorFloat(cmdbuf_, 0, DkColorMask_RGBA, clearColor.x, clearColor.y, clearColor.z, 1.0f);
-    dkCmdBufClearDepthStencil(cmdbuf_, true, 1.0f, 0xFF, 0);
-
+void Renderer::drawUiFrame(const UiFrame& frame) {
     struct Range {
         uint32_t texture;
         uint32_t first;
@@ -633,13 +607,44 @@ void Renderer::renderHub(const UiFrame& frame, Vec3 clearColor) {
         dkCmdBufBindTexture(cmdbuf_, DkStage_Fragment, 0, dkMakeTextureHandle(r.texture, 0));
         dkCmdBufDraw(cmdbuf_, DkPrimitive_Triangles, r.count, 1, 0, 0);
     }
+}
+
+void Renderer::renderHub(const UiFrame& frame, Vec3 clearColor) {
+    if (!ready_ || !fontReady_) {
+        return;
+    }
+
+    // Keep at most one frame in flight before touching the UI vertex buffer.
+    dkQueueWaitIdle(queue_);
+    int slot = dkQueueAcquireImage(queue_, swapchain_);
+    if (slot < 0 || slot >= static_cast<int>(kFbNum)) {
+        return;
+    }
+
+    dkCmdBufClear(cmdbuf_);
+    dkCmdBufAddMemory(cmdbuf_, cmdbufMem_, 0, kCmdMemSize);
+
+    DkImageView colorView;
+    dkImageViewDefaults(&colorView, &framebuffers_[slot]);
+    DkImageView depthView;
+    dkImageViewDefaults(&depthView, &depthImage_);
+    dkCmdBufBindRenderTarget(cmdbuf_, &colorView, &depthView);
+
+    DkViewport viewport = {0.0f, 0.0f, static_cast<float>(kFbWidth), static_cast<float>(kFbHeight), 0.0f, 1.0f};
+    DkScissor scissor = {0, 0, kFbWidth, kFbHeight};
+    dkCmdBufSetViewports(cmdbuf_, 0, &viewport, 1);
+    dkCmdBufSetScissors(cmdbuf_, 0, &scissor, 1);
+    dkCmdBufClearColorFloat(cmdbuf_, 0, DkColorMask_RGBA, clearColor.x, clearColor.y, clearColor.z, 1.0f);
+    dkCmdBufClearDepthStencil(cmdbuf_, true, 1.0f, 0xFF, 0);
+
+    drawUiFrame(frame);
 
     DkCmdList list = dkCmdBufFinishList(cmdbuf_);
     dkQueueSubmitCommands(queue_, list);
     dkQueuePresentImage(queue_, swapchain_, slot);
 }
 
-void Renderer::render(const Snapshot& snap) {
+void Renderer::render(const Snapshot& snap, const UiFrame* overlay) {
     if (!ready_) {
         return;
     }
@@ -670,6 +675,12 @@ void Renderer::render(const Snapshot& snap) {
     dkCmdBufClearColorFloat(cmdbuf_, 0, DkColorMask_RGBA, sky_.x, sky_.y, sky_.z, 1.0f);
     dkCmdBufClearDepthStencil(cmdbuf_, true, 1.0f, 0xFF, 0);
 
+    // Make newly uploaded UI textures/descriptors visible before world draws.
+    if (overlay && uiNeedsBarrier_ && fontReady_) {
+        dkCmdBufBarrier(cmdbuf_, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
+        uiNeedsBarrier_ = false;
+    }
+
     DkRasterizerState rasterizer;
     DkColorState colorState;
     DkColorWriteState colorWriteState;
@@ -695,16 +706,13 @@ void Renderer::render(const Snapshot& snap) {
     dkCmdBufBindVtxBufferState(cmdbuf_, kVertexBufferState, 1);
     dkCmdBufBindIdxBuffer(cmdbuf_, DkIdxFormat_Uint16, idxGpu_);
 
-    // Camera follows the player from behind.
-    Vec3 target = snap.playerPos + Vec3{0.0f, 0.45f, 0.0f};
-    Vec3 camForward{-sinf(snap.camYaw), 0.0f, -cosf(snap.camYaw)};
-    float dist = 6.8f;
-    float pitch = snap.camPitch;
-    float horiz = cosf(pitch) * dist;
-    float height = sinf(pitch) * dist + 0.7f;
-    Vec3 eye = target - camForward * horiz + Vec3{0.0f, height, 0.0f};
-
-    Mat4 view = matLookAtRH(eye, target, Vec3{0.0f, 1.0f, 0.0f});
+    // First-person camera at the player's eye position. camPitch is positive
+    // looking down, clamped to -1.45..+1.45 radians by the simulation.
+    Vec3 eye = snap.playerPos + Vec3{0.0f, 0.72f, 0.0f};
+    float cp = cosf(snap.camPitch);
+    float sp = sinf(snap.camPitch);
+    Vec3 lookDir{-sinf(snap.camYaw) * cp, -sp, -cosf(snap.camYaw) * cp};
+    Mat4 view = matLookAtRH(eye, eye + lookDir, Vec3{0.0f, 1.0f, 0.0f});
     Mat4 proj = matPerspectiveRH_ZO(60.0f * 0.0174532925f, static_cast<float>(kFbWidth) / static_cast<float>(kFbHeight), 0.1f, 200.0f);
     Mat4 viewProj = proj * view;
 
@@ -719,21 +727,31 @@ void Renderer::render(const Snapshot& snap) {
         if (e.bob) {
             center.y += sinf(t * 2.2f + e.pos.x * 0.6f + e.pos.z * 0.35f) * 0.16f;
         }
-        float yaw = e.spin ? (t * 1.9f + e.pos.x * 0.4f + e.pos.z * 0.25f) : 0.0f;
+        float yaw = e.yaw + (e.spin ? (t * 1.9f + e.pos.x * 0.4f + e.pos.z * 0.25f) : 0.0f);
         Mat4 model = matTranslate(center) * matRotateY(yaw) * matScale(e.half * 2.0f);
         drawBox(viewProj, model, e.color, e.glow ? 0.65f : 0.0f, e.tiles ? 1.0f : 0.0f, &drawIndex);
     }
 
-    // Player: body, head and a small facing marker.
-    Mat4 playerRot = matRotateY(snap.playerYaw);
-    drawBox(viewProj, matTranslate(snap.playerPos + Vec3{0.0f, -0.33f, 0.0f}) * playerRot * matScale(Vec3{0.76f, 1.08f, 0.58f}),
-            Vec3{0.16f, 0.55f, 0.95f}, 0.05f, 0.0f, &drawIndex);
-    drawBox(viewProj, matTranslate(snap.playerPos + Vec3{0.0f, 0.53f, 0.0f}) * playerRot * matScale(Vec3{0.62f, 0.62f, 0.62f}),
-            Vec3{0.96f, 0.78f, 0.56f}, 0.02f, 0.0f, &drawIndex);
-    Vec3 faceDir{-sinf(snap.playerYaw), 0.0f, -cosf(snap.playerYaw)};
-    Vec3 facePos = snap.playerPos + faceDir * 0.33f + Vec3{0.0f, 0.53f, 0.0f};
-    drawBox(viewProj, matTranslate(facePos) * playerRot * matScale(Vec3{0.16f, 0.20f, 0.12f}),
-            Vec3{0.98f, 0.82f, 0.25f}, 0.25f, 0.0f, &drawIndex);
+    // Spawned add-on boxes (sandbox maps only).
+    for (int i = 0; i < snap.addonBoxCount && i < MAX_ADDON_RENDER_BOXES; ++i) {
+        const RenderEntity& e = snap.addonBoxes[i];
+        if (!e.visible) continue;
+        Mat4 model = matTranslate(e.pos) * matRotateY(e.yaw) * matScale(e.half * 2.0f);
+        drawBox(viewProj, model, e.color, 0.0f, 0.0f, &drawIndex);
+    }
+
+    // First-person player skin boxes (all modes).
+    for (int i = 0; i < snap.playerBoxCount && i < MAX_SKIN_RENDER_BOXES; ++i) {
+        const RenderEntity& e = snap.playerBoxes[i];
+        if (!e.visible) continue;
+        Mat4 model = matTranslate(e.pos) * matRotateY(e.yaw) * matScale(e.half * 2.0f);
+        drawBox(viewProj, model, e.color, 0.0f, 0.0f, &drawIndex);
+    }
+
+    // HUD overlay (crosshair, spawn menu, toast) on top of the 3D view.
+    if (overlay && fontReady_) {
+        drawUiFrame(*overlay);
+    }
 
     DkCmdList list = dkCmdBufFinishList(cmdbuf_);
     dkQueueSubmitCommands(queue_, list);

@@ -128,6 +128,8 @@ bool MapDef::parse(const char* text, std::string* err) {
                     e.glow = true;
                 } else if (flag == "use") {
                     e.usable = true;
+                } else if (flag == "move") {
+                    e.movable = true;
                 } else {
                     if (err) *err = lineError(lineNo, "unknown box flag: " + flag);
                     return false;

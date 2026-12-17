@@ -39,7 +39,7 @@ struct TextureUpload {
 // Draws either a running game (3D world) or the 2D content hub.
 class Renderer {
 public:
-    static constexpr int kMaxTextures = 65;
+    static constexpr int kMaxTextures = 192;
 
     Renderer() = default;
     ~Renderer();
@@ -49,7 +49,7 @@ public:
     bool ready() const { return ready_; }
 
     void setSky(Vec3 skyColor) { sky_ = skyColor; }
-    void render(const Snapshot& snap);
+    void render(const Snapshot& snap, const UiFrame* overlay = nullptr);
     void renderHub(const UiFrame& frame, Vec3 clearColor);
 
     // Replaces icon textures 1..N. Texture 0 is always the UI font atlas.
@@ -76,6 +76,7 @@ private:
     bool uploadTextures(int firstSlot, const TextureUpload* uploads, int count);
     void destroyTextureSlot(int slot);
     void drawBox(const Mat4& viewProj, const Mat4& model, Vec3 color, float glow, float tiles, uint32_t* drawIndex);
+    void drawUiFrame(const UiFrame& frame);
 
     DkDevice device_ = nullptr;
     DkQueue queue_ = nullptr;

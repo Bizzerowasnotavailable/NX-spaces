@@ -247,6 +247,12 @@ Rules:
 - Keep packs small. Downloads are limited to 32 MB. Most games are under 1 MB.
 - To update your game later, make a new pull request with the new version and rebuild the pack.
 
-### Maps
+### Maps and add-ons
 
-The **Maps** tab in the client is not ready yet. The `maps/` folder in the content repository is reserved for map packs. Map submissions will open when the Maps tab ships. For now, put your map in a game pack.
+Standalone maps and add-ons work on the Switch client now, offline from the SD card:
+
+- **Maps:** put `.nxmap` files in `sdmc:/switch/NX-spaces/maps/`. Check a map with `nxspaces validate-map <file.nxmap>`. Maps launch in sandbox mode with the spawn menu enabled, and boxes flagged `move` can be grabbed and carried with **A**. The built-in Construct map is the sample to learn from (`client/romfs/maps/construct.nxmap`). See the map section in [FORMAT.md](FORMAT.md).
+- **Add-ons:** make an add-on folder with `model.nxmodel` (1 to 32 colored boxes), optional `addon.ini`, and optional square `icon.png`. Check it with `nxspaces validate-addon <folder>`, pack it with `nxspaces pack-addon <folder> <out.nxaddon>`, and put the `.nxaddon` file in `sdmc:/switch/NX-spaces/addons/`. The source folders in `addons/` are examples.
+- Add-ons are off in activities. They can only be spawned in maps, where solid add-ons fall with gravity and collide with each other and map boxes.
+
+The client can also list and download maps and add-ons from the community repository `index.json` (`maps` and `addons` lists). Online submission of maps and add-ons is not open yet; the `maps/` folder in the content repository is reserved for later. For now, put a custom map inside a game pack if you want to share an activity online.

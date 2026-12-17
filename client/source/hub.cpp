@@ -36,6 +36,7 @@ constexpr Color kTextDim{0.616f, 0.678f, 0.792f, 1.0f};
 constexpr Color kTextFaint{0.416f, 0.482f, 0.604f, 1.0f};
 constexpr Color kDarkText{0.082f, 0.063f, 0.047f, 1.0f};
 constexpr Color kScrim{0.0f, 0.0f, 0.0f, 0.62f};
+constexpr Color kHudPanel{0.065f, 0.086f, 0.130f, 0.96f};
 
 constexpr float kScreenW = 1280.0f;
 constexpr float kScreenH = 720.0f;
@@ -276,12 +277,17 @@ std::vector<std::string> wrapLines(const std::string& raw, int setIdx, float max
     return lines;
 }
 
-// One item in the merged local + online list.
+enum class ItemType { Activity, Map, Addon, Skin };
+
+// One item in a hub tab (local or online).
 struct HubItem {
-    bool installed = false;
+    ItemType type = ItemType::Activity;
+    bool installed = true;
     bool fromSd = false;
+    bool equipped = false;
     int localIndex = -1;
     int remoteIndex = -1;
+    uint32_t textureIndex = 0;
     std::string id;
     std::string title;
     std::string author;
@@ -289,65 +295,207 @@ struct HubItem {
     std::string description;
 };
 
-std::vector<HubItem> buildItems(const Catalog& catalog, const OnlineCatalog::Status& online, const std::string& query) {
+bool itemMatchesQuery(const HubItem& item, const std::string& q) {
+    if (q.empty()) return true;
+    if (lowerAscii(item.title).find(q) != std::string::npos) return true;
+    if (lowerAscii(item.author).find(q) != std::string::npos) return true;
+    if (lowerAscii(item.description).find(q) != std::string::npos) return true;
+    if (lowerAscii(item.id).find(q) != std::string::npos) return true;
+    return false;
+}
+
+bool hasInstalledName(const std::vector<std::string>& names, const std::string& idLower) {
+    for (const std::string& name : names) {
+        if (name == idLower) return true;
+    }
+    return false;
+}
+
+std::vector<HubItem> buildActivityItems(const Catalog& catalog, const OnlineCatalog::Status& online,
+                                        const std::string& query, bool sdOnly) {
     std::vector<HubItem> items;
     const std::string q = lowerAscii(trimText(query));
-    auto matches = [&](const HubItem& item) {
-        if (q.empty()) return true;
-        if (lowerAscii(item.title).find(q) != std::string::npos) return true;
-        if (lowerAscii(item.author).find(q) != std::string::npos) return true;
-        if (lowerAscii(item.description).find(q) != std::string::npos) return true;
-        if (lowerAscii(item.id).find(q) != std::string::npos) return true;
-        return false;
-    };
 
     std::vector<std::string> installedNames;
     for (int i = 0; i < static_cast<int>(catalog.entries.size()); ++i) {
         const CatalogEntry& entry = catalog.entries[i];
+        installedNames.push_back(lowerAscii(entry.pack.name));
+        if (sdOnly && !entry.fromSd) continue;
         HubItem item;
+        item.type = ItemType::Activity;
         item.installed = true;
         item.fromSd = entry.fromSd;
         item.localIndex = i;
+        item.textureIndex = static_cast<uint32_t>(i + 1);
         item.id = entry.pack.name;
         item.title = entry.pack.title;
         item.author = entry.pack.author;
         item.version = entry.pack.version;
         item.description = entry.pack.description;
-        installedNames.push_back(lowerAscii(entry.pack.name));
-        if (matches(item)) {
+        if (itemMatchesQuery(item, q)) {
             items.push_back(std::move(item));
         }
     }
 
+    if (sdOnly) return items;
     for (int i = 0; i < static_cast<int>(online.games.size()); ++i) {
-        const RemoteGame& game = online.games[i];
-        const std::string idLower = lowerAscii(game.id);
-        bool have = false;
-        for (const std::string& name : installedNames) {
-            if (name == idLower) {
-                have = true;
-                break;
-            }
-        }
-        if (have) continue;
+        const RemoteItem& game = online.games[i];
+        if (hasInstalledName(installedNames, lowerAscii(game.id))) continue;
         HubItem item;
+        item.type = ItemType::Activity;
         item.installed = false;
         item.remoteIndex = i;
+        item.textureIndex = 0;
         item.id = game.id;
         item.title = game.title;
         item.author = game.author;
         item.version = game.version;
         item.description = game.description;
-        if (matches(item)) {
+        if (itemMatchesQuery(item, q)) {
             items.push_back(std::move(item));
         }
     }
     return items;
 }
 
+std::vector<HubItem> buildMapItems(const Catalog& catalog, const OnlineCatalog::Status& online,
+                                   const std::string& query, bool sdOnly) {
+    std::vector<HubItem> items;
+    const std::string q = lowerAscii(trimText(query));
+    std::vector<std::string> installedNames;
+    for (int i = 0; i < static_cast<int>(catalog.maps.size()); ++i) {
+        const MapEntry& map = catalog.maps[i];
+        installedNames.push_back(lowerAscii(map.name));
+        if (sdOnly && !map.fromSd) continue;
+        HubItem item;
+        item.type = ItemType::Map;
+        item.installed = true;
+        item.fromSd = map.fromSd;
+        item.localIndex = i;
+        item.textureIndex = 0;
+        item.id = map.name;
+        item.title = map.title;
+        item.author = map.author;
+        item.version = map.version;
+        item.description = map.description;
+        if (itemMatchesQuery(item, q)) {
+            items.push_back(std::move(item));
+        }
+    }
+
+    if (sdOnly) return items;
+    for (int i = 0; i < static_cast<int>(online.maps.size()); ++i) {
+        const RemoteItem& map = online.maps[i];
+        if (hasInstalledName(installedNames, lowerAscii(map.id))) continue;
+        HubItem item;
+        item.type = ItemType::Map;
+        item.installed = false;
+        item.remoteIndex = i;
+        item.textureIndex = 0;
+        item.id = map.id;
+        item.title = map.title;
+        item.author = map.author;
+        item.version = map.version;
+        item.description = map.description;
+        if (itemMatchesQuery(item, q)) {
+            items.push_back(std::move(item));
+        }
+    }
+    return items;
+}
+
+std::vector<HubItem> buildAddonItems(const Catalog& catalog, const OnlineCatalog::Status& online,
+                                     const std::string& query, bool sdOnly) {
+    std::vector<HubItem> items;
+    const std::string q = lowerAscii(trimText(query));
+    std::vector<std::string> installedNames;
+    for (int i = 0; i < static_cast<int>(catalog.addons.size()); ++i) {
+        const AddonEntry& addon = catalog.addons[i];
+        installedNames.push_back(lowerAscii(addon.def.name));
+        if (sdOnly && !addon.fromSd) continue;
+        HubItem item;
+        item.type = ItemType::Addon;
+        item.installed = true;
+        item.fromSd = addon.fromSd;
+        item.localIndex = i;
+        item.textureIndex = addon.iconSlot > 0 ? static_cast<uint32_t>(addon.iconSlot) : 0;
+        item.id = addon.def.name;
+        item.title = addon.def.title;
+        item.author = addon.def.author;
+        item.version = addon.def.version;
+        item.description = addon.def.description;
+        if (itemMatchesQuery(item, q)) {
+            items.push_back(std::move(item));
+        }
+    }
+
+    if (sdOnly) return items;
+    for (int i = 0; i < static_cast<int>(online.addons.size()); ++i) {
+        const RemoteItem& addon = online.addons[i];
+        if (hasInstalledName(installedNames, lowerAscii(addon.id))) continue;
+        HubItem item;
+        item.type = ItemType::Addon;
+        item.installed = false;
+        item.remoteIndex = i;
+        item.textureIndex = 0;
+        item.id = addon.id;
+        item.title = addon.title;
+        item.author = addon.author;
+        item.version = addon.version;
+        item.description = addon.description;
+        if (itemMatchesQuery(item, q)) {
+            items.push_back(std::move(item));
+        }
+    }
+    return items;
+}
+
+std::vector<HubItem> buildSkinItems(const Catalog& catalog, const std::string& query,
+                                    const std::string& equippedSkin) {
+    std::vector<HubItem> items;
+    const std::string q = lowerAscii(trimText(query));
+    for (int i = 0; i < static_cast<int>(catalog.skins.size()); ++i) {
+        const SkinEntry& skin = catalog.skins[i];
+        HubItem item;
+        item.type = ItemType::Skin;
+        item.installed = true;
+        item.fromSd = skin.fromSd;
+        item.equipped = !equippedSkin.empty() && lowerAscii(skin.def.name) == lowerAscii(equippedSkin);
+        item.localIndex = i;
+        item.textureIndex = skin.iconSlot > 0 ? static_cast<uint32_t>(skin.iconSlot) : 0;
+        item.id = skin.def.name;
+        item.title = skin.def.title;
+        item.author = skin.def.author;
+        item.version = skin.def.version;
+        item.description = skin.def.description;
+        if (itemMatchesQuery(item, q)) {
+            items.push_back(std::move(item));
+        }
+    }
+    return items;
+}
+
+std::vector<HubItem> buildItemsForTab(const Catalog& catalog, const OnlineCatalog::Status& online,
+                                      const std::string& query, int tab, const std::string& equippedSkin) {
+    if (tab == Hub::kTabActivities) return buildActivityItems(catalog, online, query, false);
+    if (tab == Hub::kTabMaps) return buildMapItems(catalog, online, query, false);
+    if (tab == Hub::kTabAddons) return buildAddonItems(catalog, online, query, false);
+    std::vector<HubItem> items = buildActivityItems(catalog, online, query, true);
+    std::vector<HubItem> maps = buildMapItems(catalog, online, query, true);
+    std::vector<HubItem> addons = buildAddonItems(catalog, online, query, true);
+    std::vector<HubItem> skins = buildSkinItems(catalog, query, equippedSkin);
+    items.insert(items.end(), maps.begin(), maps.end());
+    items.insert(items.end(), addons.begin(), addons.end());
+    items.insert(items.end(), skins.begin(), skins.end());
+    return items;
+}
+
 std::string sourceLabel(const HubItem& item) {
     if (!item.installed) return "Online";
-    return item.fromSd ? "SD card" : "Built in";
+    if (item.type == ItemType::Activity) return item.fromSd ? "SD card" : "Built in";
+    if (item.type == ItemType::Map) return item.fromSd ? "SD map" : "Built in";
+    if (item.type == ItemType::Skin) return item.fromSd ? "SD skin" : "Built in skin";
+    return item.fromSd ? "SD add-on" : "Built in";
 }
 
 Color sourceColor(const HubItem& item) {
@@ -409,19 +557,21 @@ float drawPillButton(Canvas& c, float rightX, float y, const std::string& label,
     return x;
 }
 
-int onlineCount(const OnlineCatalog::Status& online, const Catalog& catalog) {
+int freshOnlineCount(const OnlineCatalog::Status& online, const Catalog& catalog, RemoteKind kind) {
     std::vector<std::string> installedNames;
-    for (const CatalogEntry& e : catalog.entries) installedNames.push_back(lowerAscii(e.pack.name));
+    const std::vector<RemoteItem>* remote = &online.games;
+    if (kind == RemoteKind::Map) {
+        for (const MapEntry& e : catalog.maps) installedNames.push_back(lowerAscii(e.name));
+        remote = &online.maps;
+    } else if (kind == RemoteKind::Addon) {
+        for (const AddonEntry& e : catalog.addons) installedNames.push_back(lowerAscii(e.def.name));
+        remote = &online.addons;
+    } else {
+        for (const CatalogEntry& e : catalog.entries) installedNames.push_back(lowerAscii(e.pack.name));
+    }
     int count = 0;
-    for (const RemoteGame& game : online.games) {
-        bool have = false;
-        for (const std::string& name : installedNames) {
-            if (name == lowerAscii(game.id)) {
-                have = true;
-                break;
-            }
-        }
-        if (!have) ++count;
+    for (const RemoteItem& item : *remote) {
+        if (!hasInstalledName(installedNames, lowerAscii(item.id))) ++count;
     }
     return count;
 }
@@ -432,7 +582,7 @@ std::string pillLabelForStatus(const OnlineCatalog::Status& online) {
     return "Check online";
 }
 
-void drawHeader(Canvas& c, int activeTab, int itemCount, const Catalog& catalog,
+void drawHeader(Canvas& c, int activeTab, const int counts[Hub::kNumTabs], const Catalog& catalog,
                 const OnlineCatalog::Status& online, const std::string& query) {
     // Logo mark.
     c.roundRect(48, 20, 44, 44, 14, kAccent);
@@ -465,11 +615,22 @@ void drawHeader(Canvas& c, int activeTab, int itemCount, const Catalog& catalog,
         status = "Downloading " + fitText(cleanText(online.downloadTitle), ui_font::kSmall, 420.0f);
         statusCol = kTeal;
     } else if (online.indexState == OnlineCatalog::IndexState::Ready) {
-        int fresh = onlineCount(online, catalog);
-        if (fresh > 0) {
-            char buf[64];
-            snprintf(buf, sizeof(buf), "%d new game%s online", fresh, fresh == 1 ? "" : "s");
-            status = buf;
+        int freshGames = freshOnlineCount(online, catalog, RemoteKind::Game);
+        int freshMaps = freshOnlineCount(online, catalog, RemoteKind::Map);
+        int freshAddons = freshOnlineCount(online, catalog, RemoteKind::Addon);
+        if (freshGames + freshMaps + freshAddons > 0) {
+            std::string summary;
+            auto addPart = [&](int count, const char* singular, const char* plural) {
+                if (count <= 0) return;
+                if (!summary.empty()) summary += ", ";
+                char part[48];
+                snprintf(part, sizeof(part), "%d new %s", count, count == 1 ? singular : plural);
+                summary += part;
+            };
+            addPart(freshGames, "activity", "activities");
+            addPart(freshMaps, "map", "maps");
+            addPart(freshAddons, "add-on", "add-ons");
+            status = fitText(summary + " online", ui_font::kSmall, 520.0f);
             statusCol = kTeal;
         } else {
             status = "Online catalog is up to date";
@@ -487,16 +648,19 @@ void drawHeader(Canvas& c, int activeTab, int itemCount, const Catalog& catalog,
     }
 
     // Tabs row.
+    char suffixes[Hub::kNumTabs][16];
+    for (int i = 0; i < Hub::kNumTabs; ++i) {
+        snprintf(suffixes[i], sizeof(suffixes[i]), "%d", counts[i]);
+    }
     struct TabDef {
         const char* name;
         const char* suffix;
     };
-    char gamesSuffix[32];
-    snprintf(gamesSuffix, sizeof(gamesSuffix), "%d", itemCount);
     TabDef tabs[Hub::kNumTabs] = {
-        {"Games", gamesSuffix},
-        {"Maps", "Soon"},
-        {"Add-ons", "Soon"},
+        {"Activities", suffixes[0]},
+        {"Maps", suffixes[1]},
+        {"Add-ons", suffixes[2]},
+        {"You", suffixes[3]},
     };
     float x = 48.0f;
     for (int i = 0; i < Hub::kNumTabs; ++i) {
@@ -517,11 +681,9 @@ void drawHeader(Canvas& c, int activeTab, int itemCount, const Catalog& catalog,
         }
         x += w + 10.0f;
     }
-
-    (void)activeTab;
 }
 
-void drawGameCard(Canvas& c, const HubItem& item, float x, float y, bool selected) {
+void drawItemCard(Canvas& c, const HubItem& item, float x, float y, bool selected) {
     const float w = hub_layout::kCardW;
     const float h = hub_layout::kCardH;
 
@@ -532,13 +694,13 @@ void drawGameCard(Canvas& c, const HubItem& item, float x, float y, bool selecte
         c.roundRect(x, y, w, h, 20.0f, kSurface);
     }
 
-    // Icon tile.
+    // Icon tile or placeholder.
     const float tileX = x + 18.0f;
     const float tileY = y + 20.0f;
     const float tileSize = 96.0f;
-    if (item.installed) {
+    if (item.textureIndex > 0) {
         c.roundRect(tileX - 4.0f, tileY - 4.0f, tileSize + 8.0f, tileSize + 8.0f, 20.0f, kIconTile);
-        c.icon(tileX, tileY, tileSize, tileSize, static_cast<uint32_t>(item.localIndex + 1));
+        c.icon(tileX, tileY, tileSize, tileSize, item.textureIndex);
     } else {
         c.roundRect(tileX, tileY, tileSize, tileSize, 22.0f, placeholderColor(item.id));
         std::string initials = initialsFor(item.title);
@@ -553,12 +715,21 @@ void drawGameCard(Canvas& c, const HubItem& item, float x, float y, bool selecte
         textCenteredPill(c, tileX, y + 134.0f, tagW, 26.0f, tag, ui_font::kSmall, sourceColor(item));
     }
 
+    if (item.equipped) {
+        const std::string badge = "Equipped";
+        float bw = textWidth(badge, ui_font::kSmall) + 20.0f;
+        float bx = x + w - 18.0f - bw;
+        float by = y + h - 38.0f;
+        c.roundRect(bx, by, bw, 26.0f, 13.0f, kAccent);
+        textCenteredPill(c, bx, by, bw, 26.0f, badge, ui_font::kSmall, kDarkText);
+    }
+
     // Text column.
     const float tx = x + 132.0f;
     const float textW = w - 132.0f - 18.0f;
-    std::string title = item.title.empty() ? "Untitled game" : cleanText(item.title);
+    std::string title = item.title.empty() ? "Untitled" : cleanText(item.title);
     std::vector<std::string> titleLines = wrapLines(title, ui_font::kLabel, textW, 2);
-    if (titleLines.empty()) titleLines.push_back("Untitled game");
+    if (titleLines.empty()) titleLines.push_back("Untitled");
     float ty = y + 14.0f;
     for (size_t i = 0; i < titleLines.size(); ++i) {
         c.text(tx, ty, titleLines[i], ui_font::kLabel, kWhite);
@@ -579,27 +750,49 @@ void drawGameCard(Canvas& c, const HubItem& item, float x, float y, bool selecte
     }
 }
 
-void drawEmptyState(Canvas& c, const std::string& query, const std::string& onlineHint) {
+void drawEmptyState(Canvas& c, const std::string& query, const std::string& noMatchTitle,
+                    const std::string& emptyTitle, const std::string& hint1, const std::string& hint2) {
     c.roundRect(280, 236, 720, 236, 28, kSurface);
     if (!query.empty()) {
-        textCentered(c, 640, 264, "No games match", ui_font::kTitle, kWhite);
+        textCentered(c, 640, 264, noMatchTitle, ui_font::kTitle, kWhite);
         textCentered(c, 640, 330, "\"" + fitText(cleanText(query), ui_font::kLabel, 560.0f) + "\"", ui_font::kLabel, kAccent);
         textCentered(c, 640, 396, "Press Y to edit the search, or B to clear it.", ui_font::kBody, kTextDim);
     } else {
-        textCentered(c, 640, 264, "No games yet", ui_font::kTitle, kWhite);
-        textCentered(c, 640, 332, onlineHint, ui_font::kBody, kTextDim);
-        textCentered(c, 640, 368, "Or copy .nxgame files to sdmc:/switch/NX-spaces/games/", ui_font::kSmall, kTextFaint);
+        textCentered(c, 640, 264, emptyTitle, ui_font::kTitle, kWhite);
+        textCentered(c, 640, 332, hint1, ui_font::kBody, kTextDim);
+        textCentered(c, 640, 368, hint2, ui_font::kSmall, kTextFaint);
     }
 }
 
-void drawGamesTab(Canvas& c, const std::vector<HubItem>& items, int selected, int page,
+void drawTabItems(Canvas& c, int tab, const std::vector<HubItem>& items, int selected, int page,
                   const Catalog& catalog, const OnlineCatalog::Status& online, const std::string& query) {
     const int count = static_cast<int>(items.size());
     if (count == 0) {
-        std::string hint = "Press X to check the online catalog for new games.";
-        if (online.indexState == OnlineCatalog::IndexState::Loading) hint = "Checking the content repo...";
-        else if (online.indexState == OnlineCatalog::IndexState::Ready) hint = "The online catalog has no new games right now.";
-        drawEmptyState(c, query, hint);
+        if (tab == Hub::kTabActivities) {
+            std::string hint = "Press X to check the online catalog for new games.";
+            if (online.indexState == OnlineCatalog::IndexState::Loading) hint = "Checking the content repo...";
+            else if (online.indexState == OnlineCatalog::IndexState::Ready) hint = "The online catalog has no new games right now.";
+            drawEmptyState(c, query, "No activities match", "No activities yet", hint,
+                           "Or copy .nxgame files to sdmc:/switch/NX-spaces/games/");
+        } else if (tab == Hub::kTabMaps) {
+            std::string hint = "Press X to check the online catalog for maps.";
+            if (online.indexState == OnlineCatalog::IndexState::Loading) hint = "Checking the content repo...";
+            else if (online.indexState == OnlineCatalog::IndexState::Ready)
+                hint = "The online catalog has no new maps right now.";
+            drawEmptyState(c, query, "No maps match", "No maps yet", hint,
+                           "Or copy .nxmap files to sdmc:/switch/NX-spaces/maps/");
+        } else if (tab == Hub::kTabAddons) {
+            std::string hint = "Press X to check the online catalog for add-ons.";
+            if (online.indexState == OnlineCatalog::IndexState::Loading) hint = "Checking the content repo...";
+            else if (online.indexState == OnlineCatalog::IndexState::Ready)
+                hint = "The online catalog has no new add-ons right now.";
+            drawEmptyState(c, query, "No add-ons match", "No add-ons yet", hint,
+                           "Or copy .nxaddon files to sdmc:/switch/NX-spaces/addons/");
+        } else {
+            drawEmptyState(c, query, "No downloaded items match", "Nothing in You yet",
+                           "Download activities, maps, or add-ons from the other tabs.",
+                           "Or copy .nxskin files to sdmc:/switch/NX-spaces/skins/");
+        }
     } else {
         int first = page * Hub::kPageSize;
         for (int slot = 0; slot < Hub::kPageSize; ++slot) {
@@ -609,20 +802,23 @@ void drawGamesTab(Canvas& c, const std::vector<HubItem>& items, int selected, in
             int row = slot / Hub::kCols;
             float x = hub_layout::kStartX + static_cast<float>(col) * (hub_layout::kCardW + hub_layout::kGapX);
             float y = hub_layout::kStartY + static_cast<float>(row) * (hub_layout::kCardH + hub_layout::kGapY);
-            drawGameCard(c, items[static_cast<size_t>(idx)], x, y, idx == selected);
+            drawItemCard(c, items[static_cast<size_t>(idx)], x, y, idx == selected);
         }
     }
 
     // Page or result count on the tab row, right aligned.
     if (count > 0) {
         int pages = (count + Hub::kPageSize - 1) / Hub::kPageSize;
-        char info[64];
+        const char* noun = "item";
+        if (tab == Hub::kTabActivities) noun = count == 1 ? "activity" : "activities";
+        else if (tab == Hub::kTabMaps) noun = count == 1 ? "map" : "maps";
+        else if (tab == Hub::kTabAddons) noun = count == 1 ? "add-on" : "add-ons";
+        char info[96];
         if (!query.empty()) {
             snprintf(info, sizeof(info), "%d result%s  /  page %d of %d", count, count == 1 ? "" : "s",
                      page + 1, pages);
         } else {
-            snprintf(info, sizeof(info), "Page %d of %d  /  %d game%s", page + 1, pages,
-                     count, count == 1 ? "" : "s");
+            snprintf(info, sizeof(info), "Page %d of %d  /  %d %s", page + 1, pages, count, noun);
         }
         textRight(c, kScreenW - 48.0f, 107, info, ui_font::kSmall, kTextDim);
     }
@@ -630,66 +826,96 @@ void drawGamesTab(Canvas& c, const std::vector<HubItem>& items, int selected, in
     (void)online;
 }
 
-void drawComingSoonTab(Canvas& c, int tab) {
-    const char* name = tab == 1 ? "Maps" : "Add-ons";
-    c.roundRect(240, 208, 800, 292, 30, kSurface);
-    c.roundRect(240 + 36, 208 + 40, 64, 64, 20, tab == 1 ? kTeal : kPurple);
-    textCentered(c, 240 + 68, 208 + 56, tab == 1 ? "M" : "A", ui_font::kTitle, kBg);
-    c.text(376, 236, name, ui_font::kTitle, kWhite);
-    float pillW = textWidth("Coming later", ui_font::kSmall) + 28.0f;
-    c.roundRect(378, 296, pillW, 28, 14, kSurfaceHigh);
-    textCenteredPill(c, 378, 296, pillW, 28, "Coming later", ui_font::kSmall, kTeal);
-    const char* body = tab == 1
-                           ? "Maps will let you browse and launch standalone map packs from the hub."
-                           : "Add-ons will let you turn extra content on for the games you install.";
-    c.text(378, 346, body, ui_font::kBody, kTextDim);
-    c.text(378, 410, "Games are ready now. More tabs are on the roadmap.", ui_font::kBody, kTextFaint);
+const char* tabAddonNote(int tab) {
+    switch (tab) {
+        case Hub::kTabActivities: return "Add-ons OFF in Activities";
+        case Hub::kTabMaps: return "Add-ons ON in Maps - press Y in a map for the spawn menu";
+        case Hub::kTabAddons: return "Add-ons are for Maps only - OFF in Activities";
+        default: return "Your downloads and skins - add-ons OFF in Activities";
+    }
 }
 
 void drawFooter(Canvas& c, const std::vector<HubItem>& items, int selected, const Catalog& catalog, int tab) {
     c.rect(0, 588, kScreenW, 132, kFooter);
     c.rect(0, 588, kScreenW, 1, kLine);
 
-    if (tab == 0) {
-        if (selected >= 0 && selected < static_cast<int>(items.size())) {
-            const HubItem& item = items[static_cast<size_t>(selected)];
-            std::string title = item.title.empty() ? "Untitled game" : cleanText(item.title);
-            c.text(48, 592, fitText(title, ui_font::kLabel, 880.0f), ui_font::kLabel, kWhite);
+    const char* note = tabAddonNote(tab);
+    if (selected >= 0 && selected < static_cast<int>(items.size())) {
+        const HubItem& item = items[static_cast<size_t>(selected)];
+        std::string title = item.title.empty() ? "Untitled" : cleanText(item.title);
+        c.text(48, 592, fitText(title, ui_font::kLabel, 880.0f), ui_font::kLabel, kWhite);
 
-            std::string meta = "by " + std::string(item.author.empty() ? "Unknown creator" : cleanText(item.author));
-            if (!item.version.empty()) meta += "  /  v" + cleanText(item.version);
-            meta += "  /  " + sourceLabel(item);
-            c.text(48, 623, fitText(meta, ui_font::kSmall, 900.0f), ui_font::kSmall, sourceColor(item));
-
-            std::string desc = item.description.empty() ? "No description." : cleanText(item.description);
-            std::vector<std::string> lines = wrapLines(desc, ui_font::kBody, 940.0f, 2);
-            float dy = 640.0f;
-            for (const std::string& line : lines) {
-                c.text(48, dy, line, ui_font::kBody, kTextDim);
-                dy += 23.0f;
-            }
-            if (catalog.failed > 0) {
-                char skipped[64];
-                snprintf(skipped, sizeof(skipped), "%d pack%s skipped - see log.txt", catalog.failed,
-                         catalog.failed == 1 ? "" : "s");
-                textRight(c, kScreenW - 48.0f, 623, skipped, ui_font::kSmall, kAccent);
-            }
-
-            std::string hintA = item.installed ? "A  Launch" : "A  Download";
-            c.text(48, 692, "D-pad  Move     " + hintA + "     Y  Search     X  Check online     L / R  Page     ZL / ZR  Tab     +  Exit",
-                   ui_font::kSmall, kTextFaint);
-        } else {
-            c.text(48, 602, "No games to show", ui_font::kLabel, kWhite);
-            c.text(48, 640, "Check the online catalog with X, or copy packs to the SD card.", ui_font::kBody, kTextDim);
-            c.text(48, 692, "D-pad  Move     Y  Search     X  Check online     ZL / ZR  Tab     +  Exit",
-                   ui_font::kSmall, kTextFaint);
+        std::string meta = "by " + std::string(item.author.empty() ? "Unknown creator" : cleanText(item.author));
+        if (!item.version.empty()) meta += "  /  v" + cleanText(item.version);
+        meta += "  /  " + sourceLabel(item);
+        if (item.type == ItemType::Map && item.localIndex >= 0 &&
+            item.localIndex < static_cast<int>(catalog.maps.size())) {
+            const MapEntry& map = catalog.maps[static_cast<size_t>(item.localIndex)];
+            char extra[64];
+            snprintf(extra, sizeof(extra), "  /  %d boxes, %d triggers", map.boxCount, map.triggerCount);
+            meta += extra;
+        } else if (item.type == ItemType::Addon && item.localIndex >= 0 &&
+                   item.localIndex < static_cast<int>(catalog.addons.size())) {
+            const AddonDef& def = catalog.addons[static_cast<size_t>(item.localIndex)].def;
+            char extra[64];
+            snprintf(extra, sizeof(extra), "  /  %d boxes, %s", static_cast<int>(def.boxes.size()),
+                     def.solid ? "solid" : "ghost");
+            meta += extra;
+        } else if (item.type == ItemType::Skin && item.localIndex >= 0 &&
+                   item.localIndex < static_cast<int>(catalog.skins.size())) {
+            const SkinDef& def = catalog.skins[static_cast<size_t>(item.localIndex)].def;
+            char extra[64];
+            snprintf(extra, sizeof(extra), "  /  %d boxes", static_cast<int>(def.boxes.size()));
+            meta += extra;
+            if (item.equipped) meta += "  /  Equipped";
         }
+        c.text(48, 623, fitText(meta, ui_font::kSmall, 900.0f), ui_font::kSmall, sourceColor(item));
+
+        std::string desc = item.description.empty() ? "No description." : cleanText(item.description);
+        std::vector<std::string> lines = wrapLines(desc, ui_font::kBody, 940.0f, 2);
+        float dy = 640.0f;
+        for (const std::string& line : lines) {
+            c.text(48, dy, line, ui_font::kBody, kTextDim);
+            dy += 23.0f;
+        }
+
+        int skipped = 0;
+        if (tab == Hub::kTabActivities) skipped = catalog.failed;
+        else if (tab == Hub::kTabMaps) skipped = catalog.mapFailed;
+        else if (tab == Hub::kTabAddons) skipped = catalog.addonFailed;
+        else skipped = catalog.failed + catalog.mapFailed + catalog.addonFailed + catalog.skinFailed;
+        if (skipped > 0) {
+            char skippedText[64];
+            snprintf(skippedText, sizeof(skippedText), "%d item%s skipped - see log.txt", skipped,
+                     skipped == 1 ? "" : "s");
+            textRight(c, kScreenW - 48.0f, 623, skippedText, ui_font::kSmall, kAccent);
+        }
+
+        std::string hint;
+        if (tab == Hub::kTabActivities) {
+            std::string hintA = item.installed ? "A Launch" : "A Download";
+            hint = "D-pad Move  " + hintA + "  Y Search  L/R Page  ZL/ZR Tab  + Exit  |  " + note;
+        } else if (tab == Hub::kTabMaps) {
+            std::string hintA = item.installed ? "A Launch map" : "A Download map";
+            hint = "D-pad Move  " + hintA + "  Y Search  L/R Page  ZL/ZR Tab  + Exit  |  " + note;
+        } else if (tab == Hub::kTabAddons) {
+            std::string hintA = item.installed ? "Add-on details shown above" : "A Download add-on";
+            hint = "D-pad Move  " + hintA + "  Y Search  L/R Page  ZL/ZR Tab  + Exit  |  " + note;
+        } else {
+            std::string hintA = item.type == ItemType::Activity ? "A Launch activity"
+                              : item.type == ItemType::Map ? "A Launch map"
+                              : item.type == ItemType::Skin ? (item.equipped ? "Equipped" : "A Equip skin")
+                              : "Add-on details shown above";
+            hint = "D-pad Move  " + hintA + "  Y Search  L/R Page  ZL/ZR Tab  + Exit  |  " + note;
+        }
+        c.text(48, 692, fitText(hint, ui_font::kSmall, 1090.0f), ui_font::kSmall, kTextFaint);
     } else {
-        c.text(48, 606, tab == 1 ? "Maps" : "Add-ons", ui_font::kLabel, kWhite);
-        c.text(48, 644, "This tab is reserved for future content types.", ui_font::kBody, kTextDim);
-        c.text(48, 692, "ZL / ZR  Tab     B  Back to Games     +  Exit", ui_font::kSmall, kTextFaint);
+        c.text(48, 602, "Nothing to show on this tab", ui_font::kLabel, kWhite);
+        c.text(48, 640, "Use ZL / ZR to change tabs, or Y to search.", ui_font::kBody, kTextDim);
+        std::string hint = std::string("D-pad Move  Y Search  X Online  ZL/ZR Tab  + Exit  |  ") + note;
+        c.text(48, 692, fitText(hint, ui_font::kSmall, 1090.0f), ui_font::kSmall, kTextFaint);
     }
-    textRight(c, kScreenW - 48.0f, 692, "v0.3.1", ui_font::kSmall, kTextFaint);
+    textRight(c, kScreenW - 48.0f, 692, "v0.5.2", ui_font::kSmall, kTextFaint);
 }
 
 void drawSearchOverlay(Canvas& c, const std::string& query, int kbRow, int kbCol) {
@@ -709,7 +935,7 @@ void drawSearchOverlay(Canvas& c, const std::string& query, int kbRow, int kbCol
     c.roundRect(fx - 2.0f, fy - 2.0f, fw + 4.0f, fh + 4.0f, 27.0f, kAccent, true);
     c.roundRect(fx, fy, fw, fh, 25.0f, kBg, true);
     if (query.empty()) {
-        textVCentered(c, fx + 22.0f, fy + fh * 0.5f, "Type to search games", ui_font::kBody, kTextFaint);
+        textVCentered(c, fx + 22.0f, fy + fh * 0.5f, "Type to search this tab", ui_font::kBody, kTextFaint);
     } else {
         std::string shown = fitText(query, ui_font::kBody, fw - 150.0f);
         textVCentered(c, fx + 22.0f, fy + fh * 0.5f, shown, ui_font::kBody, kWhite);
@@ -748,12 +974,11 @@ void drawSearchOverlay(Canvas& c, const std::string& query, int kbRow, int kbCol
                 const char* label;
                 int startCol;
                 int span;
-                const char* action;
             };
             WideKey keys[3] = {
-                {"Space", 0, 6, "space"},
-                {"Delete", 6, 2, "del"},
-                {"Done", 8, 1, "done"},
+                {"Space", 0, 6},
+                {"Delete", 6, 2},
+                {"Done", 8, 1},
             };
             for (const WideKey& key : keys) {
                 float kx = gx + static_cast<float>(key.startCol) * colW + gap * 0.5f;
@@ -775,28 +1000,38 @@ void drawSearchOverlay(Canvas& c, const std::string& query, int kbRow, int kbCol
 } // namespace
 
 void Hub::reset(const Catalog& catalog) {
-    int count = static_cast<int>(catalog.entries.size());
+    if (tab_ < 0 || tab_ >= kNumTabs) tab_ = 0;
+    OnlineCatalog::Status emptyOnline;
+    std::vector<HubItem> items = buildItemsForTab(catalog, emptyOnline, query_, tab_, equippedSkin_);
+    int count = static_cast<int>(items.size());
     if (selected_ >= count) selected_ = count > 0 ? count - 1 : 0;
     if (selected_ < 0) selected_ = 0;
-    if (tab_ < 0 || tab_ >= kNumTabs) tab_ = 0;
     searchOpen_ = false;
     for (int i = 0; i < 4; ++i) {
         prevHeld_[i] = 0;
         heldFrames_[i] = 0;
     }
     prevTabL_ = prevTabR_ = prevAccept_ = prevBack_ = prevSearch_ = prevOnline_ = false;
-    LOG_INFO("hub: reset with %d local pack(s)", static_cast<int>(catalog.entries.size()));
+    LOG_INFO("hub: reset with %d activity(s), %d map(s), %d add-on(s), %d skin(s)",
+             static_cast<int>(catalog.entries.size()), static_cast<int>(catalog.maps.size()),
+             static_cast<int>(catalog.addons.size()), static_cast<int>(catalog.skins.size()));
 }
 
-void Hub::focusPack(const std::string& packName, const Catalog& catalog, const OnlineCatalog::Status& online) {
-    std::vector<HubItem> items = buildItems(catalog, online, query_);
-    const std::string want = lowerAscii(packName);
+void Hub::focusDownload(RemoteKind kind, const std::string& id, const Catalog& catalog,
+                        const OnlineCatalog::Status& online) {
+    if (kind == RemoteKind::Map) tab_ = kTabMaps;
+    else if (kind == RemoteKind::Addon) tab_ = kTabAddons;
+    else tab_ = kTabActivities;
+    std::vector<HubItem> items = buildItemsForTab(catalog, online, query_, tab_, equippedSkin_);
+    const std::string want = lowerAscii(id);
     for (int i = 0; i < static_cast<int>(items.size()); ++i) {
-        if (items[static_cast<size_t>(i)].installed && lowerAscii(items[static_cast<size_t>(i)].id) == want) {
+        const HubItem& item = items[static_cast<size_t>(i)];
+        if (item.installed && lowerAscii(item.id) == want) {
             selected_ = i;
             return;
         }
     }
+    selected_ = 0;
 }
 
 bool Hub::dirPulse(int dir, bool held) {
@@ -904,11 +1139,13 @@ HubAction Hub::update(const PadState& pad, const Catalog& catalog, const OnlineC
         tab_ = (tab_ + kNumTabs - 1) % kNumTabs;
         selected_ = 0;
         searchOpen_ = false;
+        query_.clear();
     }
     if (tabR && !prevTabR_) {
         tab_ = (tab_ + 1) % kNumTabs;
         selected_ = 0;
         searchOpen_ = false;
+        query_.clear();
     }
     prevTabL_ = tabL;
     prevTabR_ = tabR;
@@ -926,71 +1163,93 @@ HubAction Hub::update(const PadState& pad, const Catalog& catalog, const OnlineC
         selected_ = 0;
     }
 
-    std::vector<HubItem> items = buildItems(catalog, online, query_);
+    std::vector<HubItem> items = buildItemsForTab(catalog, online, query_, tab_, equippedSkin_);
     const int count = static_cast<int>(items.size());
     if (selected_ >= count) selected_ = count > 0 ? count - 1 : 0;
     if (selected_ < 0) selected_ = 0;
 
-    if (tab_ == 0) {
-        if (count > 0) {
-            int page = selected_ / kPageSize;
-            if (down) {
-                int row = selected_ / kCols;
-                int col = selected_ % kCols;
-                if (row + 1 < kRows) {
-                    int next = (row + 1) * kCols + col;
-                    if (next < count) selected_ = next;
-                }
-            }
-            if (up) {
-                int row = selected_ / kCols;
-                int col = selected_ % kCols;
-                if (row > 0) {
-                    selected_ = (row - 1) * kCols + col;
-                }
-            }
-            if (right) {
-                int row = selected_ / kCols;
-                int col = selected_ % kCols;
-                if (col + 1 < kCols) {
-                    int next = row * kCols + col + 1;
-                    if (next < count) selected_ = next;
-                }
-            }
-            if (left) {
-                int row = selected_ / kCols;
-                int col = selected_ % kCols;
-                if (col > 0) {
-                    selected_ = row * kCols + col - 1;
-                }
-            }
-            if (pageL && page > 0) {
-                selected_ = (page - 1) * kPageSize;
-            }
-            if (pageR) {
-                int pages = (count + kPageSize - 1) / kPageSize;
-                if (page + 1 < pages) {
-                    selected_ = (page + 1) * kPageSize;
-                }
+    if (count > 0) {
+        int page = selected_ / kPageSize;
+        if (down) {
+            int row = selected_ / kCols;
+            int col = selected_ % kCols;
+            if (row + 1 < kRows) {
+                int next = (row + 1) * kCols + col;
+                if (next < count) selected_ = next;
             }
         }
-        if (accept && !prevAccept_ && count > 0) {
-            const HubItem& item = items[static_cast<size_t>(selected_)];
-            if (item.installed) {
-                if (item.localIndex >= 0 && item.localIndex < static_cast<int>(catalog.entries.size()) &&
-                    catalog.entries[item.localIndex].mapOk) {
-                    action.launch = true;
-                    action.packIndex = item.localIndex;
-                }
-            } else {
+        if (up) {
+            int row = selected_ / kCols;
+            int col = selected_ % kCols;
+            if (row > 0) {
+                selected_ = (row - 1) * kCols + col;
+            }
+        }
+        if (right) {
+            int row = selected_ / kCols;
+            int col = selected_ % kCols;
+            if (col + 1 < kCols) {
+                int next = row * kCols + col + 1;
+                if (next < count) selected_ = next;
+            }
+        }
+        if (left) {
+            int row = selected_ / kCols;
+            int col = selected_ % kCols;
+            if (col > 0) {
+                selected_ = row * kCols + col - 1;
+            }
+        }
+        if (pageL && page > 0) {
+            selected_ = (page - 1) * kPageSize;
+        }
+        if (pageR) {
+            int pages = (count + kPageSize - 1) / kPageSize;
+            if (page + 1 < pages) {
+                selected_ = (page + 1) * kPageSize;
+            }
+        }
+    }
+
+    if (accept && !prevAccept_ && count > 0) {
+        const HubItem& item = items[static_cast<size_t>(selected_)];
+        auto launchPack = [&]() {
+            if (item.localIndex >= 0 && item.localIndex < static_cast<int>(catalog.entries.size()) &&
+                catalog.entries[item.localIndex].mapOk) {
+                action.launch = true;
+                action.launchMap = false;
+                action.packIndex = item.localIndex;
+            }
+        };
+        auto launchMap = [&]() {
+            if (item.localIndex >= 0 && item.localIndex < static_cast<int>(catalog.maps.size())) {
+                action.launch = true;
+                action.launchMap = true;
+                action.mapIndex = item.localIndex;
+            }
+        };
+        auto requestDownload = [&](RemoteKind kind) {
+            if (!item.installed && item.remoteIndex >= 0) {
                 action.download = true;
+                action.remoteKind = kind;
                 action.remoteIndex = item.remoteIndex;
             }
-        }
-    } else {
-        if ((back && !prevBack_) || (accept && !prevAccept_)) {
-            tab_ = 0;
-            selected_ = 0;
+        };
+        if (tab_ == kTabActivities) {
+            if (item.installed) launchPack();
+            else requestDownload(RemoteKind::Game);
+        } else if (tab_ == kTabMaps) {
+            if (item.installed) launchMap();
+            else requestDownload(RemoteKind::Map);
+        } else if (tab_ == kTabAddons) {
+            if (!item.installed) requestDownload(RemoteKind::Addon);
+        } else {
+            if (item.type == ItemType::Activity) launchPack();
+            else if (item.type == ItemType::Map) launchMap();
+            else if (item.type == ItemType::Skin && !item.equipped) {
+                action.equipSkin = true;
+                action.skinIndex = item.localIndex;
+            }
         }
     }
 
@@ -1009,21 +1268,154 @@ void Hub::buildFrame(const Catalog& catalog, const OnlineCatalog::Status& online
     Canvas c;
     c.frame = frame;
 
-    std::vector<HubItem> items = buildItems(catalog, online, query_);
+    std::vector<HubItem> items = buildItemsForTab(catalog, online, query_, tab_, equippedSkin_);
     const int count = static_cast<int>(items.size());
     int selected = selected_;
     if (selected >= count) selected = count > 0 ? count - 1 : 0;
     if (selected < 0) selected = 0;
     int page = selected / kPageSize;
 
-    drawHeader(c, tab_, count, catalog, online, query_);
-    if (tab_ == 0) {
-        drawGamesTab(c, items, selected, page, catalog, online, query_);
-    } else {
-        drawComingSoonTab(c, tab_);
+    int sdYou = 0;
+    for (const CatalogEntry& entry : catalog.entries) {
+        if (entry.fromSd) ++sdYou;
     }
+    for (const MapEntry& map : catalog.maps) {
+        if (map.fromSd) ++sdYou;
+    }
+    for (const AddonEntry& addon : catalog.addons) {
+        if (addon.fromSd) ++sdYou;
+    }
+    sdYou += static_cast<int>(catalog.skins.size());
+    int counts[kNumTabs] = {
+        static_cast<int>(catalog.entries.size()) + freshOnlineCount(online, catalog, RemoteKind::Game),
+        static_cast<int>(catalog.maps.size()) + freshOnlineCount(online, catalog, RemoteKind::Map),
+        static_cast<int>(catalog.addons.size()) + freshOnlineCount(online, catalog, RemoteKind::Addon),
+        sdYou,
+    };
+
+    drawHeader(c, tab_, counts, catalog, online, query_);
+    drawTabItems(c, tab_, items, selected, page, catalog, online, query_);
     drawFooter(c, items, selected, catalog, tab_);
     if (searchOpen_) {
         drawSearchOverlay(c, query_, kbRow_, kbCol_);
+    }
+}
+
+void buildGameHudFrame(const Catalog& catalog, const HudState& hud, UiFrame* frame) {
+    if (!frame) return;
+    frame->back.clear();
+    frame->icons.clear();
+    frame->front.clear();
+    Canvas c;
+    c.frame = frame;
+
+    // Crosshair at screen center (all modes).
+    const float cx = kScreenW * 0.5f;
+    const float cy = kScreenH * 0.5f;
+    const Color shadow{0.0f, 0.0f, 0.0f, 0.55f};
+    const Color bright{0.97f, 0.98f, 0.99f, 0.95f};
+    c.rect(cx - 10.0f, cy - 2.5f, 20.0f, 5.0f, shadow, true);
+    c.rect(cx - 2.5f, cy - 10.0f, 5.0f, 20.0f, shadow, true);
+    c.rect(cx - 8.0f, cy - 1.0f, 16.0f, 2.0f, bright, true);
+    c.rect(cx - 1.0f, cy - 8.0f, 2.0f, 16.0f, bright, true);
+
+    // A small carry hint in sandbox maps (hidden while the spawn menu is open).
+    if (hud.sandbox && !hud.menuOpen) {
+        std::string tip = hud.holding ? "Holding object - press A to drop" : "Press A near an object to grab it";
+        float tw = textWidth(tip, ui_font::kSmall) + 28.0f;
+        c.roundRect(24.0f, 18.0f, tw, 32.0f, 16.0f, Color{0.035f, 0.047f, 0.073f, 0.78f}, true);
+        textCenteredPill(c, 24.0f, 18.0f, tw, 32.0f, tip, ui_font::kSmall,
+                         hud.holding ? kAccent : kTextDim);
+    }
+
+    // Spawn menu (sandbox maps only).
+    if (hud.sandbox && hud.menuOpen) {
+        const float px = 820.0f;
+        const float py = 84.0f;
+        const float pw = 420.0f;
+        const float ph = 560.0f;
+        c.roundRect(px - 2.0f, py - 2.0f, pw + 4.0f, ph + 4.0f, 28.0f, kLine, true);
+        c.roundRect(px, py, pw, ph, 26.0f, kHudPanel, true);
+
+        c.text(px + 22.0f, py + 14.0f, "Spawn menu", ui_font::kLabel, kWhite);
+        c.text(px + 22.0f, py + 47.0f, "Add-ons are ON in maps", ui_font::kSmall, kTeal);
+        {
+            char countText[48];
+            snprintf(countText, sizeof(countText), "%d spawned", hud.spawnedTotal);
+            float tw = textWidth(countText, ui_font::kSmall) + 22.0f;
+            c.roundRect(px + pw - 18.0f - tw, py + 18.0f, tw, 28.0f, 14.0f, kSurfaceHigh, true);
+            textCenteredPill(c, px + pw - 18.0f - tw, py + 18.0f, tw, 28.0f, countText, ui_font::kSmall, kWhite);
+        }
+
+        const int addonCount = static_cast<int>(catalog.addons.size());
+        int selected = hud.selectedAddon;
+        if (selected >= addonCount) selected = addonCount > 0 ? addonCount - 1 : 0;
+        if (selected < 0) selected = 0;
+
+        const float lx = px + 16.0f;
+        const float lw = pw - 32.0f;
+        const float ly = py + 72.0f;
+        const int rowsVisible = 8;
+        const float rowH = 40.0f;
+        const float rowStep = 44.0f;
+
+        if (addonCount == 0) {
+            textCentered(c, px + pw * 0.5f, ly + 96.0f, "No add-ons installed", ui_font::kLabel, kWhite);
+            textCentered(c, px + pw * 0.5f, ly + 142.0f, "Copy .nxaddon files to the SD card:", ui_font::kSmall, kTextDim);
+            textCentered(c, px + pw * 0.5f, ly + 164.0f, "sdmc:/switch/NX-spaces/addons/", ui_font::kSmall, kTextFaint);
+        } else {
+            int start = 0;
+            if (addonCount > rowsVisible) {
+                start = selected - rowsVisible / 2;
+                if (start < 0) start = 0;
+                if (start > addonCount - rowsVisible) start = addonCount - rowsVisible;
+            }
+            for (int r = 0; r < rowsVisible; ++r) {
+                int idx = start + r;
+                if (idx >= addonCount) break;
+                const AddonEntry& entry = catalog.addons[static_cast<size_t>(idx)];
+                bool sel = idx == selected;
+                float ry = ly + static_cast<float>(r) * rowStep;
+                Color rowBg = sel ? kAccent : kSurfaceHigh;
+                Color titleCol = sel ? kDarkText : kWhite;
+                Color authorCol = sel ? Color{0.28f, 0.20f, 0.14f, 1.0f} : kTextDim;
+                c.roundRect(lx, ry, lw, rowH, 12.0f, rowBg, true);
+                std::string title = entry.def.title.empty() ? "Untitled add-on" : cleanText(entry.def.title);
+                std::string author = entry.def.author.empty() ? "Unknown creator" : cleanText(entry.def.author);
+                c.text(lx + 12.0f, ry + 2.0f, fitText(title, ui_font::kBody, lw - 80.0f), ui_font::kBody, titleCol);
+                c.text(lx + 12.0f, ry + 23.0f, fitText(author, ui_font::kSmall, lw - 80.0f), ui_font::kSmall, authorCol);
+
+                char cnt[24];
+                snprintf(cnt, sizeof(cnt), "x%d", hud.spawnedByAddon[idx]);
+                float cw = 34.0f;
+                Color pillBg = sel ? Color{0.98f, 0.84f, 0.74f, 1.0f} : kSurface;
+                Color pillFg = sel ? kDarkText : kWhite;
+                c.roundRect(lx + lw - 10.0f - cw, ry + 8.0f, cw, 24.0f, 12.0f, pillBg, true);
+                textCenteredPill(c, lx + lw - 10.0f - cw, ry + 8.0f, cw, 24.0f, cnt, ui_font::kSmall, pillFg);
+            }
+
+            const AddonDef& selDef = catalog.addons[static_cast<size_t>(selected)].def;
+            std::string desc = selDef.description.empty() ? "No description." : cleanText(selDef.description);
+            std::vector<std::string> lines = wrapLines(desc, ui_font::kSmall, lw, 2);
+            float dy = py + ph - 128.0f;
+            for (const std::string& line : lines) {
+                c.text(lx, dy, line, ui_font::kSmall, kTextDim);
+                dy += 18.0f;
+            }
+        }
+
+        c.text(lx, py + ph - 64.0f, "D-pad / Stick  Up Down  Select add-on", ui_font::kSmall, kTextFaint);
+        c.text(lx, py + ph - 38.0f, "A  Spawn     B  Close     X  Clear all", ui_font::kSmall, kWhite);
+    }
+
+    // Toast message near the bottom.
+    if (!hud.toast.empty()) {
+        std::string msg = fitText(cleanText(hud.toast), ui_font::kBody, 760.0f);
+        float tw = textWidth(msg, ui_font::kBody) + 48.0f;
+        float tx = (kScreenW - tw) * 0.5f;
+        float ty = 654.0f;
+        c.roundRect(tx, ty, tw, 42.0f, 21.0f, Color{0.035f, 0.047f, 0.073f, 0.90f}, true);
+        c.roundRect(tx, ty, tw, 42.0f, 21.0f, hud.toastError ? Color{0.28f, 0.13f, 0.08f, 0.85f} : Color{0.07f, 0.16f, 0.17f, 0.85f}, true);
+        textCenteredPill(c, tx, ty, tw, 42.0f, msg, ui_font::kBody, hud.toastError ? kAccent : kTeal);
     }
 }

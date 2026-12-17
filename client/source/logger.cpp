@@ -34,6 +34,9 @@ void logInit() {
     mkdir("sdmc:/switch", 0777);
     mkdir(NXSPACES_BASE_DIR, 0777);
     mkdir(NXSPACES_GAMES_DIR, 0777);
+    mkdir(NXSPACES_MAPS_DIR, 0777);
+    mkdir(NXSPACES_ADDONS_DIR, 0777);
+    mkdir(NXSPACES_SKINS_DIR, 0777);
 
     // Keep one log file. If it grew too large, start it over.
     bool truncate = false;

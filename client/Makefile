@@ -23,7 +23,7 @@ OUT_SHADERS := shaders
 
 APP_TITLE   := NX-spaces
 APP_AUTHOR  := NX-spaces contributors
-APP_VERSION := 0.3.1
+APP_VERSION := 0.5.2
 
 ARCH    := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 

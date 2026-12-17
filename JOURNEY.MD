@@ -2,6 +2,118 @@
 
 This file records decisions, progress, test notes, and next steps for NX-spaces. Update it after each work session or hardware test.
 
+## 2026-12-17 - v0.5.2: player skins (.nxskin)
+
+### User request
+
+- Add a player skin system: cosmetic box models chosen on the You tab, drawn in first person in all modes, saved to sdmc:/switch/NX-spaces/skin.txt.
+- Explain the model standard (hardcoded vs file format) and create a standard for player skins.
+
+### Implementation
+
+- **Skin format (`docs/FORMAT.md`, `skin.hpp/.cpp`, `tools/nxspaces/src/main.rs`):** `.nxskin` ZIP mirrors `.nxaddon` — max 2 MB archive, required `model.nxmodel` (1..32 `box` lines, same format/limits as add-ons, shared `MAX_MODEL_BOXES = 32`), optional `skin.ini` (`title` 48, `author` 40, `version` 20, `description` 320), optional square `icon.png` (1..2048, decoded/resized to 256, rounded corners). Bounds: local origin at feet center, +Y up, facing -Z, +X right; suggested x/z within ±0.75 m, y between -0.01 and 2.2 m. Eye height 1.62 m (`kSkinEyeHeight`); any box containing the eye point (margin 0.02) skipped in first-person render.
+- **Catalog & UI (`catalog.hpp/.cpp`, `hub.hpp/.cpp`):** scans `romfs:/skins/*.nxskin` + `sdmc:/switch/NX-spaces/skins/*.nxskin` (max 32); skin cards in You tab after SD content, "Equipped" badge, A equips, footer includes skin count and `skinFailed` skip count, You tab count includes skins.
+- **Persistence & runtime (`main.cpp`, `simulation.hpp/.cpp`, `renderer.cpp`):** `loadEquippedSkinName`/`saveEquippedSkinName` read/write `skin.txt`; `Simulation` constructor takes `const SkinDef*`; `publish()` emits rotated first-person skin boxes at feet, skipping eye-occluding boxes; renderer `kMaxDraws` and `kMaxTextures` (128 → 192) bumped; hub icons uploaded for activities, add-ons, and skins.
+- **Rust tool (`tools/nxspaces/src/main.rs`):** added `pack-skin`, `validate-skin`, `new-skin` commands; shared `parse_box_model` validator with skin bounds enforcement (±0.75 x/z, -0.01..2.2 y); 4 new skin tests; total 10 tests pass.
+- **Built-in skins:** `skins/default` (Explorer, 15 boxes) and `skins/scout` (Scout, 16 boxes) with `model.nxmodel`, `skin.ini`, `icon.png` (256x256), packed to `client/romfs/skins/*.nxskin`.
+- **Version and docs:** bumped to 0.5.2 (Makefile, hub footer, startup log, online User-Agent). Updated `docs/FORMAT.md` (.nxskin standard, hub library/You updates, player body note), `README.md`, `docs/CREATE_A_GAME.md`, `JOURNEY.MD`, `TODO.md`. Output copied to `dist/NX-spaces-v0.5.2.nro` (sha256 `aaacc5b7a7e99ebebc821f5b022fd0c5105826fc9df52b1e024c20b57c6213dc`) and `dist/SHA256SUMS` updated.
+
+### Build and test status
+
+- Windows Switch build passes (`scripts/build-windows.ps1`); ROMFS includes the updated `maps/construct.nxmap` and two skins.
+- `validate-map client/romfs/maps/construct.nxmap` -> OK, 78 boxes, 0 triggers.
+- `validate-skin skins/default` -> OK, 15 boxes; `validate-skin skins/scout` -> OK, 16 boxes.
+- Rust tests pass 10/10 (4 new skin tests added).
+- Eden startup check for v0.5.2: log shows `NX-spaces client starting (v0.5.2)`, catalog found 1 activity, 1 map (`Construct`, 78 boxes), 4 add-ons, 2 skins, 7 hub icon textures uploaded, and `hub: first frame presented`. First-person skin rendering not visually driven in Eden yet.
+
+### Next steps
+
+1. User playtest of v0.5.2 in Eden or on Switch: first-person skin body visibility (arms/legs/feet when looking down), skin picker on You tab, equip persistence across restarts, add-on stacking/collision, green Construct floor.
+
+## 2026-12-17 - v0.5.1: add-on physics/collision, green Construct floor
+
+### User request
+
+- v0.5.0 build works fine. Add-ons should have physics and collide with each other so they do not clip into each other.
+- Make the floor in Construct green.
+
+### Implementation
+
+- **Add-on physics (`simulation.hpp/.cpp`):** replaced the vertical-only spawned add-on and movable entity updates with axis-separated AABB physics. Solid add-ons integrate gravity along Y, then X/Z, resolving against solid map boxes, movable map boxes, and other solid spawned add-ons. A new `depenetrateBody` pass pushes any remaining overlap out along the axis of least penetration (horizontal preferred on ties, so wall spawns pop out sideways), run up to 4 iterations in `resolveDynamicOverlaps`. Movable map boxes use the same body physics and collide with add-ons. Overlapping spawns stack or separate instead of clipping; stacked add-ons fall when the one below is grabbed/removed. Held objects keep their last free carry position instead of clipping if no free spot is found. Ghost add-ons (`solid=false`) still float and do not collide.
+- **Construct floor (`client/romfs/maps/construct.nxmap`):** the 72x72 tiled yard ground is now green (`0.20 0.56 0.28`) and the warehouse floor is a lighter green (`0.25 0.62 0.34`). Box count remains 78.
+- **Version and docs:** bumped to 0.5.1 (Makefile, hub footer, startup log, online User-Agent). Updated `README.md`, `docs/FORMAT.md`, `JOURNEY.MD`, and `TODO.md`. Output copied to `dist/NX-spaces-v0.5.1.nro` (2,212,451 bytes, sha256 `681b284bb91e91e934ad698a76f37827140cc6a4a02fb865ff1cf3b1790afbee`) and `dist/SHA256SUMS` updated.
+
+### Build and test status
+
+- Windows Switch build passes (`scripts/build-windows.ps1`); ROMFS includes the updated `maps/construct.nxmap`.
+- `validate-map client/romfs/maps/construct.nxmap` -> OK, 78 boxes, 0 triggers.
+- Rust tests previously passed 7/7; no Rust code changed in this follow-up.
+- Eden startup check for v0.5.1: log shows `NX-spaces client starting (v0.5.1)`, catalog found 1 activity, 1 map (`Construct`, 78 boxes), 4 add-ons, 5 hub icon textures uploaded, and `hub: first frame presented`. Add-on stacking and the green floor were not visually driven in Eden yet.
+
+### Next steps
+
+1. User playtest of v0.5.1: spawn several add-ons in the same spot to see stacking/separating, drop add-ons on each other, check the green Construct floor, and confirm no clipping when carrying near objects.
+
+## 2026-12-17 - v0.5.0: You tab downloads, online maps/add-ons, grab and move objects, bigger Construct
+
+### User request
+
+- The **You** tab should show downloaded activities and maps (SD content), while the other tabs show installed/downloaded content plus online content.
+- Construct map objects should be holdable and movable.
+- The Construct map should be bigger and less crowded.
+
+### Implementation
+
+- **Online catalog (`online.hpp/.cpp`):** generalized `RemoteGame` to kind-tagged `RemoteItem` (`Game`, `Map`, `Addon`). `index.json` now accepts optional `maps` and `addons` (or `add-ons`) lists alongside `games`; at least one list is required, each list takes up to 128 entries. Paths are checked per kind (`packs/*.nxgame`, `maps/*.nxmap`, `addons/*.nxaddon`). Downloads go to `sdmc:/switch/NX-spaces/games/<id>.nxgame` (32 MB max), `maps/<id>.nxmap` (2 MB max), or `addons/<id>.nxaddon` (2 MB max). Log lines include content kind and per-kind index counts. User-Agent is `NX-spaces/0.5.0`.
+- **Hub tabs and You (`hub.hpp/.cpp`):** Activities, Maps, and Add-ons tabs now show installed content plus uninstalled online content of that kind with an Online tag and A = Download. Downloading rescans the library and focuses the new installed item in its tab via kind-aware `Hub::focusDownload`. The **You** tab lists SD-card content: SD activities, SD maps, and SD add-ons (activities now included); launching works for SD activities and maps. Header status summarizes new online activities/maps/add-ons, tab counts include online items on the three content tabs, and footer hints/notes/empty states cover online maps and add-ons. Hub version is now `v0.5.0`.
+- **Grab, carry, and drop (`simulation.hpp/.cpp`, `main.cpp`):** Added `movable`/`held` flags and velocity to runtime map entities and spawned add-ons. In sandbox maps, **A** picks up the best movable target (spawned add-ons and map boxes with the `move` flag) in front of the camera within about 3.6 m, and **A** again drops it. A held object follows the look point in front of the camera, avoids clipping into the player, map boxes, and other solid add-ons by stepping the carry distance, and is excluded from player collision and gravity while held. Dropped objects keep their position and fall with gravity (`updateMovableEntities`, `updateSpawnedAddons`). Respawn, clear-all, and falling out of the map release held state safely; held add-ons/entities are recycled when removed. In activities **A** remains the Lua interact button, so nothing changes there. Snapshot/HUD expose `holding`; a small top-left hint shows when holding in maps, and boot logs list the new controls.
+- **Construct map rewrite (`client/romfs/maps/construct.nxmap`, `catalog.cpp`):** expanded the yard from 48x48 to 72x72 and reduced the map from 92 boxes to 78 while keeping the concrete yard, half-built warehouse, stairs (0.25 steps), elevated platform, bridge, lamps, and open spawn space. Eight movable props are flagged `move`: two barriers and six loose crates. Spawn is now `[0, 0.02, 26]`. Updated Construct description.
+- **Version and docs:** bumped to 0.5.0 (Makefile, hub footer, startup log, online User-Agent). Updated `docs/FORMAT.md` (tabs, online `index.json` maps/add-ons, `move` flag, carry rules), `README.md`, `docs/CREATE_A_GAME.md`, `TODO.md`, and this file. Output copied to `dist/NX-spaces-v0.5.0.nro` (2,212,451 bytes, sha256 `5a6888a55e24a9167081ec8a1db820b176235622885e5893ef2c0561e74d2835`) and `dist/SHA256SUMS` updated.
+
+### Build and test status
+
+- Windows Switch build passes (`scripts/build-windows.ps1`); ROMFS includes the new 78-box `maps/construct.nxmap` and four add-ons.
+- `validate-map client/romfs/maps/construct.nxmap` -> OK, 78 boxes, 0 triggers, spawn `[0, 0.02, 26]`. `validate-addon addons/traffic_cone` -> OK. Rust tests pass 7/7.
+- Eden startup check for v0.5.0: log shows `NX-spaces client starting (v0.5.0)`, catalog scan found 1 activity, 1 map (`Construct`, 78 boxes), 4 add-ons, 5 hub icon textures uploaded, and `hub: first frame presented`; online index fetch started. Interactive play, grabbing/carrying, and online map/add-on downloads were not driven in Eden yet.
+
+### Next steps
+
+1. User playtest of v0.5.0 in Eden or on Switch: grab/carry/drop map objects and spawned add-ons with A, new bigger Construct layout, You tab with SD activities/maps/add-ons, online placeholders/downloads for maps/add-ons when the content repo lists them.
+2. Later: rotate/delete one held or spawned object, save spawned add-ons, `map.ini`, more built-in maps and add-ons.
+
+## 2026-12-17 - v0.4.0: first-person view, Construct map, add-ons, spawn menu, four hub tabs
+
+### Request from TODO.md
+
+- First-person view in all modes with eye camera, no player body, pitch control, and a crosshair.
+- `.nxaddon` add-on model packages with built-in demo add-ons.
+- Standalone `.nxmap` maps with a built-in Construct map launched in sandbox mode.
+- In-game spawn menu for maps with gravity, landing, and player collision for spawned add-ons.
+- Hub tabs: Activities, Maps, Add-ons, You. Add-ons must stay off in activities.
+- No Lua API for add-ons. Online catalog maps/add-ons are out of scope.
+
+### Implementation
+
+- **First-person view (`simulation.cpp`, `renderer.cpp`):** camera at the player's eye position (0.72 above player center), yaw and pitch from input, pitch clamped to about -1.45..+1.45 rad (positive pitch looks down). Removed the player body/head/face boxes from rendering. Added a small center crosshair to the in-game HUD overlay. Added grounded auto step-up (`kStepHeight = 0.26`) so the Construct map's 0.25-unit stairs are walkable. Walk/sprint controls unchanged. `Simulation` snapshot is now heap-allocated once in `main` and reset via `new Snapshot()` on launch.
+- **Add-on format and loader (`addon.hpp/.cpp`):** `.nxaddon` ZIP with required `model.nxmodel` (max 2 MB, lines `box x y z sizeX sizeY sizeZ r g b`, local center coords, 1..32 boxes, positive sizes, 0..1 colors), optional `addon.ini` (max 8 KB; `title`, `author`, `version`, `description`, `solid`), optional square `icon.png` (max 4 MB, decoded, resized to 256x256, rounded corners). Whole archive capped at 2 MB. Missing icon uses a placeholder tile. Scans `romfs:/addons/*.nxaddon` then `sdmc:/switch/NX-spaces/addons/*.nxaddon`; up to 32 add-ons. Four demo add-ons with source folders in `addons/`: Traffic Cone, Crate, Oil Barrel, Work Lamp, packed into `client/romfs/addons/`.
+- **Standalone maps (`catalog.cpp`, `map.cpp`):** scans `romfs:/maps/*.nxmap` then `sdmc:/switch/NX-spaces/maps/*.nxmap`; up to 32 maps. New built-in `client/romfs/maps/construct.nxmap` (92 boxes, 0 triggers, spawn `[0, 0.02, 18]`) with concrete yard, half-built warehouse, stairs, elevated walkways, pillars, barriers, crates, lamp posts, and open spawn space. Built-in Construct metadata lives in `catalog.cpp`; SD maps use the pretty file name. Maps launch in sandbox mode: no Lua script, add-ons and spawn menu enabled.
+- **Spawn menu and add-on simulation (`simulation.cpp`, `main.cpp`, `hub.cpp`):** Y opens/closes the menu in maps; D-pad/left stick up/down selects; A spawns the selected add-on 2.6 m in front of camera yaw; B closes; X clears all. Solid add-ons spawn 0.15 above feet, fall with gravity, land on map boxes, collide as one AABB per add-on, and the player collides with and can stand on them. Ghost add-ons (`solid=false`) float at player center height and do not collide. Max 32 spawned add-ons per map. Spawn/clear requests go through `SharedState` under the simulation mutex and are consumed by the simulation thread. Snapshot carries a separate add-on render list (`MAX_SPAWNED_ADDONS = 32`, `MAX_ADDON_RENDER_BOXES = 1024`), so `MAX_ENTITIES = 256` is unchanged. Pressing Y in an activity shows "Add-ons are off in Activities". Menu shows title/author and spawned count.
+- **Hub tabs (`hub.cpp`, `catalog.cpp`):** tabs are now **Activities**, **Maps**, **Add-ons**, **You** with per-tab counts and search filtering only the current tab. You lists SD maps and SD add-ons only (no activities) with an empty-state hint. Footer notes: Activities "Add-ons OFF in Activities"; Maps "Add-ons ON in Maps - press Y in a map for the spawn menu"; Add-ons "Add-ons are for Maps only - OFF in Activities". Hub icons for activities and add-ons upload together; renderer raised to 128 texture slots, 8192 descriptor memory, 1 MB command memory, `kMaxDraws = MAX_ENTITIES + MAX_ADDON_RENDER_BOXES + 8`. UI frame drawing factored into `Renderer::drawUiFrame`; `render(snap, overlay)` draws 3D then HUD overlay.
+- **Rust tool (`tools/nxspaces/src/main.rs`):** added `pack-addon <dir> <out.nxaddon>`, `validate-addon <dir|file>`, and `validate-map <file.nxmap>`. Validation covers 32-box and size limits, known ini keys, boolean `solid`, square PNG, and map parsing. Two new add-on tests added; 7 tests pass.
+- **Version and docs:** bumped to 0.4.0 (Makefile, hub footer, startup log, online User-Agent). Updated `docs/FORMAT.md` (add-on format, standalone maps, tabs, tool commands), `README.md`, `docs/CREATE_A_GAME.md`, `TODO.md`, and this file. Output copied to `dist/NX-spaces-v0.4.0.nro` with updated `dist/SHA256SUMS`.
+
+### Build and test status
+
+- Windows Switch build passes (`scripts/build-windows.ps1`); ROMFS image includes `maps/construct.nxmap` and the four `addons/*.nxaddon` files.
+- Rust tests pass (7/7), and `validate-addon` / `validate-map` pass on the bundled demo content.
+- Eden startup check for v0.4.0: log shows `NX-spaces client starting (v0.4.0)`, catalog scan found 1 activity, 1 map (`Construct`, 92 boxes), and 4 add-ons, renderer uploaded 5 hub icon textures, and the hub presented its first frame. Interactive first-person gameplay and spawn menu were not driven in Eden yet.
+
+### Next steps
+
+1. User playtest of v0.4.0 in Eden or on Switch: first-person look, Construct stairs and walkways, Y spawn menu, spawning/clearing, gravity landing, standing on add-ons, tabs, search, You tab, footer notes, and Y in an activity.
+2. Rerun the GitHub Actions workflow on `main` so the cancelled macOS Rust job goes green (see TODO.md CI note). Do not push `.github/workflows/*` with the current PAT.
+3. Later: pick up/move/rotate/delete one add-on, save spawned add-ons, `map.ini`, online maps/add-ons in the content repo, more built-in maps and add-ons.
+
 ## 2026-12-17 - v0.3.1: card and icon fixes, mbedtls online, public releases
 
 ### User feedback on v0.3.0 in Eden

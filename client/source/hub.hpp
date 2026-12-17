@@ -11,22 +11,45 @@
 struct HubAction {
     bool launch = false;
     bool quit = false;
-    int packIndex = -1;
+    bool launchMap = false;
+    int packIndex = -1;  // activity index in catalog.entries
+    int mapIndex = -1;   // map index in catalog.maps
     bool refreshOnline = false;
     bool download = false;
+    RemoteKind remoteKind = RemoteKind::Game;
     int remoteIndex = -1;
+    bool equipSkin = false;
+    int skinIndex = -1;  // skin index in catalog.skins
 };
 
-// Content hub state: tab selection, pack grid cursor, search overlay.
+// In-game HUD state (crosshair, spawn menu, toast).
+struct HudState {
+    bool sandbox = false;
+    bool menuOpen = false;
+    bool holding = false;
+    int selectedAddon = 0;
+    int spawnedTotal = 0;
+    int spawnedByAddon[MAX_ADDONS] = {};
+    std::string toast;
+    bool toastError = false;
+};
+
+// Content hub state: tab selection, card grid cursor, search overlay.
 class Hub {
 public:
-    static constexpr int kNumTabs = 3;  // Games, Maps, Add-ons
+    static constexpr int kNumTabs = 4;  // Activities, Maps, Add-ons, You
+    static constexpr int kTabActivities = 0;
+    static constexpr int kTabMaps = 1;
+    static constexpr int kTabAddons = 2;
+    static constexpr int kTabYou = 3;
     static constexpr int kCols = 3;
     static constexpr int kRows = 2;
     static constexpr int kPageSize = kCols * kRows;
 
     void reset(const Catalog& catalog);
-    void focusPack(const std::string& packName, const Catalog& catalog, const OnlineCatalog::Status& online);
+    void setEquippedSkin(const std::string& name) { equippedSkin_ = name; }
+    void focusDownload(RemoteKind kind, const std::string& id, const Catalog& catalog,
+                       const OnlineCatalog::Status& online);
     HubAction update(const PadState& pad, const Catalog& catalog, const OnlineCatalog::Status& online);
     void buildFrame(const Catalog& catalog, const OnlineCatalog::Status& online, UiFrame* frame) const;
 
@@ -48,9 +71,13 @@ private:
     bool prevOnline_ = false;
     bool searchOpen_ = false;
     std::string query_;
+    std::string equippedSkin_;
     int kbRow_ = 0;
     int kbCol_ = 0;
 };
+
+// Builds the in-game UI overlay: crosshair, spawn menu (maps only), and toast.
+void buildGameHudFrame(const Catalog& catalog, const HudState& hud, UiFrame* frame);
 
 // Card grid layout in 1280x720 logical pixels.
 namespace hub_layout {

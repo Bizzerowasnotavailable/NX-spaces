@@ -6,6 +6,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <netdb.h>
 
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
@@ -23,8 +30,19 @@ constexpr const char* kRepoPath = "/Bizzerowasnotavailable/NX-spaces-content/mai
 constexpr const char* kIndexPath = "/Bizzerowasnotavailable/NX-spaces-content/main/index.json";
 constexpr size_t kMaxIndexBytes = 512 * 1024;
 constexpr uint64_t kMaxPackBytes = 32ull * 1024ull * 1024ull;
-constexpr int kMaxRemoteGames = 128;
+constexpr uint64_t kMaxMapBytes = 2ull * 1024ull * 1024ull;
+constexpr uint64_t kMaxAddonBytes = 2ull * 1024ull * 1024ull;
+constexpr int kMaxRemoteItems = 128;
 constexpr uint32_t kReadTimeoutMs = 15000;
+constexpr uint32_t kConnectTimeoutMs = 15000;
+
+const char* kindName(RemoteKind kind) {
+    switch (kind) {
+        case RemoteKind::Map: return "map";
+        case RemoteKind::Addon: return "add-on";
+        default: return "game";
+    }
+}
 
 void mbedErrorText(int rc, char* out, size_t outSize) {
     char detail[128];
@@ -52,7 +70,7 @@ public:
         int n = snprintf(req, sizeof(req),
                          "GET %s HTTP/1.1\r\n"
                          "Host: %s\r\n"
-                         "User-Agent: NX-spaces/0.3.1\r\n"
+                         "User-Agent: NX-spaces/0.5.2\r\n"
                          "Accept: */*\r\n"
                          "Connection: close\r\n"
                          "\r\n",
@@ -264,19 +282,88 @@ private:
             return false;
         }
 
-        rc = mbedtls_net_connect(&net_, host, "443", MBEDTLS_NET_PROTO_TCP);
-        if (rc != 0) {
-            char code[192];
-            mbedErrorText(rc, code, sizeof(code));
-            if (err) *err = std::string("connect failed: ") + code;
+        // Connect with a timeout: create the socket manually, set it
+        // non-blocking, call connect, then use select() to wait for the
+        // connection to complete. mbedtls_net_connect() blocks forever in
+        // emulators where external HTTPS isn't available, so we do it ourselves
+        // and store the fd in net_ so mbedtls_net_send/recv still work.
+        struct addrinfo hints{};
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        hints.ai_protocol = IPPROTO_TCP;
+        struct addrinfo* res = nullptr;
+        int gai = getaddrinfo(host, "443", &hints, &res);
+        if (gai != 0 || res == nullptr) {
+            if (err) *err = "DNS resolution failed";
             return false;
         }
 
+        int sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+        if (sock < 0) {
+            freeaddrinfo(res);
+            if (err) *err = "could not create socket";
+            return false;
+        }
+
+        // Non-blocking connect so we can enforce a timeout with select().
+        int flags = fcntl(sock, F_GETFL, 0);
+        fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+
+        rc = connect(sock, res->ai_addr, static_cast<int>(res->ai_addrlen));
+        freeaddrinfo(res);
+        if (rc < 0 && errno != EINPROGRESS && errno != EWOULDBLOCK) {
+            ::close(sock);
+            if (err) *err = "connect failed";
+            return false;
+        }
+
+        // Wait for the socket to become writable (connection complete).
+        fd_set wfds;
+        FD_ZERO(&wfds);
+        FD_SET(static_cast<unsigned int>(sock), &wfds);
+        struct timeval tv;
+        tv.tv_sec = static_cast<long>(kConnectTimeoutMs / 1000);
+        tv.tv_usec = static_cast<long>((kConnectTimeoutMs % 1000) * 1000);
+        rc = select(static_cast<int>(sock) + 1, nullptr, &wfds, nullptr, &tv);
+        if (rc <= 0) {
+            ::close(sock);
+            if (err) *err = "connect timed out";
+            return false;
+        }
+
+        // Check for connection errors.
+        int so_error = 0;
+        socklen_t len = static_cast<socklen_t>(sizeof(so_error));
+        if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &so_error, &len) != 0 || so_error != 0) {
+            ::close(sock);
+            if (err) *err = "connect failed";
+            return false;
+        }
+
+        // Back to blocking mode for mbedtls.
+        fcntl(sock, F_SETFL, flags);
+
+        net_.fd = sock;
+        netInit_ = true;
+
+        // Set socket send/receive timeouts so connect/handshake don't hang
+        // forever (for example in emulators where TLS to external hosts is not
+        // available). mbedtls_net_set_*_timeout is not in all versions, so use
+        // a manual iteration budget on the handshake loop instead.
         mbedtls_ssl_set_bio(&ssl_, &net_, mbedtls_net_send, mbedtls_net_recv, mbedtls_net_recv_timeout);
+        int handshakeTries = 0;
+        const int kMaxHandshakeTries = 3000;  // ~30 seconds at 10ms polls
         for (;;) {
             rc = mbedtls_ssl_handshake(&ssl_);
             if (rc == 0) break;
-            if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+            if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
+                if (++handshakeTries > kMaxHandshakeTries) {
+                    if (err) *err = "TLS handshake timed out";
+                    return false;
+                }
+                svcSleepThread(10 * 1000LL);
+                continue;
+            }
             char code[192];
             mbedErrorText(rc, code, sizeof(code));
             if (err) *err = std::string("TLS handshake failed: ") + code;
@@ -517,10 +604,21 @@ bool validId(const std::string& id) {
     return true;
 }
 
-bool validPackPath(const std::string& file) {
-    if (file.size() < 12 || file.size() > 128) return false;
-    if (file.compare(0, 6, "packs/") != 0) return false;
-    if (file.compare(file.size() - 7, 7, ".nxgame") != 0) return false;
+bool validItemPath(RemoteKind kind, const std::string& file) {
+    const char* prefix = "packs/";
+    const char* ext = ".nxgame";
+    if (kind == RemoteKind::Map) {
+        prefix = "maps/";
+        ext = ".nxmap";
+    } else if (kind == RemoteKind::Addon) {
+        prefix = "addons/";
+        ext = ".nxaddon";
+    }
+    const size_t prefixLen = strlen(prefix);
+    const size_t extLen = strlen(ext);
+    if (file.size() < prefixLen + extLen + 1 || file.size() > 128) return false;
+    if (file.compare(0, prefixLen, prefix) != 0) return false;
+    if (file.compare(file.size() - extLen, extLen, ext) != 0) return false;
     if (file.find("..") != std::string::npos) return false;
     for (char c : file) {
         unsigned char u = static_cast<unsigned char>(c);
@@ -529,8 +627,9 @@ bool validPackPath(const std::string& file) {
     return true;
 }
 
-bool parseGame(JsonReader* r, RemoteGame* game, bool* valid) {
+bool parseItem(JsonReader* r, RemoteKind kind, RemoteItem* item, bool* valid) {
     *valid = false;
+    item->kind = kind;
     if (!r->consume('{')) return false;
     if (!r->consume('}')) {
         for (;;) {
@@ -541,14 +640,14 @@ bool parseGame(JsonReader* r, RemoteGame* game, bool* valid) {
                 key == "description" || key == "file") {
                 std::string value;
                 if (!r->parseString(&value)) return false;
-                if (key == "id") game->id = value;
-                else if (key == "title") game->title = value;
-                else if (key == "author") game->author = value;
-                else if (key == "version") game->version = value;
-                else if (key == "description") game->description = value;
-                else if (key == "file") game->file = value;
+                if (key == "id") item->id = value;
+                else if (key == "title") item->title = value;
+                else if (key == "author") item->author = value;
+                else if (key == "version") item->version = value;
+                else if (key == "description") item->description = value;
+                else if (key == "file") item->file = value;
             } else if (key == "size") {
-                if (!r->parseNumber(&game->size)) return false;
+                if (!r->parseNumber(&item->size)) return false;
             } else {
                 if (!r->skipValue()) return false;
             }
@@ -557,18 +656,67 @@ bool parseGame(JsonReader* r, RemoteGame* game, bool* valid) {
             break;
         }
     }
-    *valid = validId(game->id) && validPackPath(game->file);
-    if (game->title.empty()) game->title = game->id;
+    *valid = validId(item->id) && validItemPath(kind, item->file);
+    if (item->title.empty()) item->title = item->id;
     return true;
 }
 
-bool parseIndex(const std::string& body, std::vector<RemoteGame>* games, std::string* err) {
+bool parseItemList(JsonReader* r, RemoteKind kind, std::vector<RemoteItem>* out, const char* listName,
+                   std::string* err) {
+    if (!r->consume('[')) {
+        if (err) *err = std::string("index.json ") + listName + " is not an array";
+        return false;
+    }
+    if (r->consume(']')) return true;
+    for (;;) {
+        RemoteItem item;
+        bool valid = false;
+        if (!parseItem(r, kind, &item, &valid)) {
+            if (err) *err = std::string("index.json has a bad ") + listName + " entry";
+            return false;
+        }
+        if (valid && static_cast<int>(out->size()) < kMaxRemoteItems) {
+            bool duplicate = false;
+            for (const RemoteItem& existing : *out) {
+                if (existing.id == item.id) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) out->push_back(item);
+        } else if (!valid) {
+            LOG_WARN("online: skipped bad %s entry (id '%s', file '%s')", kindName(kind),
+                     item.id.c_str(), item.file.c_str());
+        }
+        if (r->consume(',')) continue;
+        if (!r->consume(']')) {
+            if (err) *err = std::string("index.json ") + listName + " array is not closed";
+            return false;
+        }
+        break;
+    }
+    return true;
+}
+
+void sortItems(std::vector<RemoteItem>* items) {
+    std::sort(items->begin(), items->end(), [](const RemoteItem& a, const RemoteItem& b) {
+        std::string ta = a.title;
+        std::string tb = b.title;
+        for (char& c : ta) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (char& c : tb) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (ta != tb) return ta < tb;
+        return a.id < b.id;
+    });
+}
+
+bool parseIndex(const std::string& body, std::vector<RemoteItem>* games, std::vector<RemoteItem>* maps,
+                std::vector<RemoteItem>* addons, std::string* err) {
     JsonReader r{body, 0};
     if (!r.consume('{')) {
         if (err) *err = "index.json is not a JSON object";
         return false;
     }
-    bool sawGames = false;
+    bool sawList = false;
     if (!r.consume('}')) {
         for (;;) {
             std::string key;
@@ -581,40 +729,14 @@ bool parseIndex(const std::string& body, std::vector<RemoteGame>* games, std::st
                 return false;
             }
             if (key == "games") {
-                sawGames = true;
-                if (!r.consume('[')) {
-                    if (err) *err = "index.json games is not an array";
-                    return false;
-                }
-                if (!r.consume(']')) {
-                    for (;;) {
-                        RemoteGame game;
-                        bool valid = false;
-                        if (!parseGame(&r, &game, &valid)) {
-                            if (err) *err = "index.json has a bad game entry";
-                            return false;
-                        }
-                        if (valid && static_cast<int>(games->size()) < kMaxRemoteGames) {
-                            bool duplicate = false;
-                            for (const RemoteGame& existing : *games) {
-                                if (existing.id == game.id) {
-                                    duplicate = true;
-                                    break;
-                                }
-                            }
-                            if (!duplicate) games->push_back(game);
-                        } else if (!valid) {
-                            LOG_WARN("online: skipped bad index entry (id '%s', file '%s')",
-                                     game.id.c_str(), game.file.c_str());
-                        }
-                        if (r.consume(',')) continue;
-                        if (!r.consume(']')) {
-                            if (err) *err = "index.json games array is not closed";
-                            return false;
-                        }
-                        break;
-                    }
-                }
+                sawList = true;
+                if (!parseItemList(&r, RemoteKind::Game, games, "games", err)) return false;
+            } else if (key == "maps") {
+                sawList = true;
+                if (!parseItemList(&r, RemoteKind::Map, maps, "maps", err)) return false;
+            } else if (key == "addons" || key == "add-ons") {
+                sawList = true;
+                if (!parseItemList(&r, RemoteKind::Addon, addons, "add-ons", err)) return false;
             } else if (!r.skipValue()) {
                 if (err) *err = "index.json has a bad value";
                 return false;
@@ -627,18 +749,13 @@ bool parseIndex(const std::string& body, std::vector<RemoteGame>* games, std::st
             break;
         }
     }
-    if (!sawGames) {
-        if (err) *err = "index.json has no games list";
+    if (!sawList) {
+        if (err) *err = "index.json has no games, maps, or add-ons list";
         return false;
     }
-    std::sort(games->begin(), games->end(), [](const RemoteGame& a, const RemoteGame& b) {
-        std::string ta = a.title;
-        std::string tb = b.title;
-        for (char& c : ta) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        for (char& c : tb) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (ta != tb) return ta < tb;
-        return a.id < b.id;
-    });
+    sortItems(games);
+    sortItems(maps);
+    sortItems(addons);
     return true;
 }
 
@@ -691,14 +808,15 @@ void OnlineCatalog::refreshIndex() {
     mutexUnlock(&mutex_);
 }
 
-void OnlineCatalog::download(const RemoteGame& game) {
+void OnlineCatalog::download(const RemoteItem& item) {
     if (!threadStarted_) return;
     mutexLock(&mutex_);
     if (!downloading_ && !wantDownload_) {
         wantDownload_ = true;
-        downloadGame_ = game;
+        downloadItem_ = item;
         downloadDone_ = false;
-        LOG_INFO("online: download requested for '%s' (%s)", game.id.c_str(), game.file.c_str());
+        LOG_INFO("online: download requested for %s '%s' (%s)", kindName(item.kind), item.id.c_str(),
+                 item.file.c_str());
     }
     mutexUnlock(&mutex_);
 }
@@ -713,7 +831,10 @@ void OnlineCatalog::poll(Status* out) {
     out->indexState = indexState_;
     out->indexMessage = indexMessage_;
     out->games = games_;
+    out->maps = maps_;
+    out->addons = addons_;
     out->downloading = downloading_;
+    out->downloadKind = downloadKind_;
     out->downloadId = downloadId_;
     out->downloadTitle = downloadTitle_;
     out->downloadDone = downloadDone_;
@@ -734,21 +855,22 @@ void OnlineCatalog::run() {
         bool stop = false;
         bool refresh = false;
         bool download = false;
-        RemoteGame game;
+        RemoteItem item;
         mutexLock(&mutex_);
         stop = stop_;
         refresh = wantRefresh_;
         wantRefresh_ = false;
         download = wantDownload_;
         wantDownload_ = false;
-        game = downloadGame_;
+        item = downloadItem_;
         if (refresh) {
             indexState_ = IndexState::Loading;
         }
         if (download) {
             downloading_ = true;
-            downloadId_ = game.id;
-            downloadTitle_ = game.title;
+            downloadKind_ = item.kind;
+            downloadId_ = item.id;
+            downloadTitle_ = item.title;
             downloadDone_ = false;
             downloadMessage_.clear();
         }
@@ -756,7 +878,7 @@ void OnlineCatalog::run() {
 
         if (stop) break;
         if (refresh) doRefresh();
-        if (download) doDownload(game);
+        if (download) doDownload(item);
         svcSleepThread(40 * 1000 * 1000LL);
     }
 }
@@ -779,17 +901,23 @@ void OnlineCatalog::doRefresh() {
         }
     }
 
-    std::vector<RemoteGame> games;
+    std::vector<RemoteItem> games;
+    std::vector<RemoteItem> maps;
+    std::vector<RemoteItem> addons;
     if (ok) {
-        ok = parseIndex(body, &games, &err);
+        ok = parseIndex(body, &games, &maps, &addons, &err);
     }
 
     mutexLock(&mutex_);
     if (ok) {
         games_ = std::move(games);
+        maps_ = std::move(maps);
+        addons_ = std::move(addons);
         indexState_ = IndexState::Ready;
         indexMessage_.clear();
-        LOG_INFO("online: index ready, %d game(s)", static_cast<int>(games_.size()));
+        LOG_INFO("online: index ready, %d game(s), %d map(s), %d add-on(s)",
+                 static_cast<int>(games_.size()), static_cast<int>(maps_.size()),
+                 static_cast<int>(addons_.size()));
     } else {
         indexState_ = IndexState::Error;
         indexMessage_ = err;
@@ -799,19 +927,32 @@ void OnlineCatalog::doRefresh() {
     mutexUnlock(&mutex_);
 }
 
-void OnlineCatalog::doDownload(const RemoteGame& game) {
+void OnlineCatalog::doDownload(const RemoteItem& item) {
     std::string err;
     bool ok = false;
     std::string finalPath;
     std::string tmpPath;
 
-    if (!validId(game.id) || !validPackPath(game.file)) {
-        err = "bad game entry in index";
+    const char* dir = NXSPACES_GAMES_DIR;
+    const char* ext = ".nxgame";
+    uint64_t maxBytes = kMaxPackBytes;
+    if (item.kind == RemoteKind::Map) {
+        dir = NXSPACES_MAPS_DIR;
+        ext = ".nxmap";
+        maxBytes = kMaxMapBytes;
+    } else if (item.kind == RemoteKind::Addon) {
+        dir = NXSPACES_ADDONS_DIR;
+        ext = ".nxaddon";
+        maxBytes = kMaxAddonBytes;
+    }
+
+    if (!validId(item.id) || !validItemPath(item.kind, item.file)) {
+        err = std::string("bad ") + kindName(item.kind) + " entry in index";
     } else {
-        mkdir(NXSPACES_GAMES_DIR, 0777);
-        finalPath = std::string(NXSPACES_GAMES_DIR) + "/" + game.id + ".nxgame";
+        mkdir(dir, 0777);
+        finalPath = std::string(dir) + "/" + item.id + ext;
         tmpPath = finalPath + ".part";
-        std::string path = std::string(kRepoPath) + game.file;
+        std::string path = std::string(kRepoPath) + item.file;
         LOG_INFO("online: downloading https://%s%s", kHost, path.c_str());
 
         HttpsClient client;
@@ -821,7 +962,7 @@ void OnlineCatalog::doDownload(const RemoteGame& game) {
             char msg[64];
             snprintf(msg, sizeof(msg), "HTTP %d", client.status());
             err = msg;
-        } else if (client.contentLength() > 0 && static_cast<uint64_t>(client.contentLength()) > kMaxPackBytes) {
+        } else if (client.contentLength() > 0 && static_cast<uint64_t>(client.contentLength()) > maxBytes) {
             err = "file is too large";
         } else {
             FILE* file = fopen(tmpPath.c_str(), "wb");
@@ -829,7 +970,7 @@ void OnlineCatalog::doDownload(const RemoteGame& game) {
                 err = "could not open file on SD card";
             } else {
                 uint64_t written = 0;
-                ok = client.readBodyToFile(file, kMaxPackBytes, &written, &err);
+                ok = client.readBodyToFile(file, maxBytes, &written, &err);
                 fflush(file);
                 fclose(file);
                 if (ok && written == 0) {
@@ -840,7 +981,7 @@ void OnlineCatalog::doDownload(const RemoteGame& game) {
                     remove(finalPath.c_str());
                     if (rename(tmpPath.c_str(), finalPath.c_str()) != 0) {
                         ok = false;
-                        err = "could not save pack on SD card";
+                        err = "could not save file on SD card";
                     }
                 }
                 if (!ok) {
@@ -852,11 +993,11 @@ void OnlineCatalog::doDownload(const RemoteGame& game) {
 
     std::string notice;
     if (ok) {
-        notice = "\"" + game.title + "\" installed";
-        LOG_INFO("online: installed '%s' as %s", game.title.c_str(), finalPath.c_str());
+        notice = "\"" + item.title + "\" installed";
+        LOG_INFO("online: installed %s '%s' as %s", kindName(item.kind), item.title.c_str(), finalPath.c_str());
     } else {
-        notice = "Download failed: " + game.title;
-        LOG_ERROR("online: download failed for '%s': %s", game.id.c_str(), err.c_str());
+        notice = "Download failed: " + item.title;
+        LOG_ERROR("online: download failed for %s '%s': %s", kindName(item.kind), item.id.c_str(), err.c_str());
     }
 
     mutexLock(&mutex_);

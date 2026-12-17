@@ -20,6 +20,7 @@ struct Entity {
     bool tiles = false;
     bool glow = false;
     bool usable = false;
+    bool movable = false;
 };
 
 struct MapDef {

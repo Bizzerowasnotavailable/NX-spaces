@@ -6,8 +6,11 @@
 
 #include <switch.h>
 
-// One game listed in the NX-spaces-content repository index.json.
-struct RemoteGame {
+enum class RemoteKind { Game, Map, Addon };
+
+// One entry listed in the NX-spaces-content repository index.json.
+struct RemoteItem {
+    RemoteKind kind = RemoteKind::Game;
     std::string id;
     std::string title;
     std::string author;
@@ -17,7 +20,7 @@ struct RemoteGame {
     uint64_t size = 0;
 };
 
-// Downloads the public game index and pack files from the content repository.
+// Downloads the public content index and pack files from the content repository.
 // Network work runs on a worker thread so the hub stays responsive.
 class OnlineCatalog {
 public:
@@ -26,8 +29,11 @@ public:
     struct Status {
         IndexState indexState = IndexState::Idle;
         std::string indexMessage;  // error text when indexState is Error
-        std::vector<RemoteGame> games;
+        std::vector<RemoteItem> games;
+        std::vector<RemoteItem> maps;
+        std::vector<RemoteItem> addons;
         bool downloading = false;
+        RemoteKind downloadKind = RemoteKind::Game;
         std::string downloadId;
         std::string downloadTitle;
         bool downloadDone = false;  // one-shot: a download finished since the last poll
@@ -45,14 +51,14 @@ public:
     bool start();
     void shutdown();
     void refreshIndex();
-    void download(const RemoteGame& game);
+    void download(const RemoteItem& item);
     void poll(Status* out);
 
 private:
     static void threadProc(void* arg);
     void run();
     void doRefresh();
-    void doDownload(const RemoteGame& game);
+    void doDownload(const RemoteItem& item);
 
     Mutex mutex_{};
     bool mutexReady_ = false;
@@ -62,13 +68,16 @@ private:
 
     bool wantRefresh_ = false;
     bool wantDownload_ = false;
-    RemoteGame downloadGame_;
+    RemoteItem downloadItem_;
 
     IndexState indexState_ = IndexState::Idle;
     std::string indexMessage_;
-    std::vector<RemoteGame> games_;
+    std::vector<RemoteItem> games_;
+    std::vector<RemoteItem> maps_;
+    std::vector<RemoteItem> addons_;
 
     bool downloading_ = false;
+    RemoteKind downloadKind_ = RemoteKind::Game;
     std::string downloadId_;
     std::string downloadTitle_;
     bool downloadDone_ = false;
