@@ -808,6 +808,16 @@ void OnlineCatalog::refreshIndex() {
     mutexUnlock(&mutex_);
 }
 
+void OnlineCatalog::checkAppUpdate() {
+    if (!threadStarted_) return;
+    mutexLock(&mutex_);
+    if (!wantAppUpdate_ && !appUpdateChecked_) {
+        wantAppUpdate_ = true;
+        LOG_INFO("online: app update check requested");
+    }
+    mutexUnlock(&mutex_);
+}
+
 void OnlineCatalog::download(const RemoteItem& item) {
     if (!threadStarted_) return;
     mutexLock(&mutex_);
@@ -842,6 +852,9 @@ void OnlineCatalog::poll(Status* out) {
     out->downloadMessage = downloadMessage_;
     out->notice = notice_;
     out->noticeError = noticeError_;
+    out->appUpdateChecked = appUpdateChecked_;
+    out->appUpdateAvailable = appUpdateAvailable_;
+    out->appLatestVersion = appLatestVersion_;
     downloadDone_ = false;
     mutexUnlock(&mutex_);
 }
@@ -862,9 +875,14 @@ void OnlineCatalog::run() {
         wantRefresh_ = false;
         download = wantDownload_;
         wantDownload_ = false;
+        bool appUpdate = wantAppUpdate_;
+        wantAppUpdate_ = false;
         item = downloadItem_;
         if (refresh) {
             indexState_ = IndexState::Loading;
+        }
+        if (appUpdate) {
+            appUpdateChecked_ = false;
         }
         if (download) {
             downloading_ = true;
@@ -878,6 +896,7 @@ void OnlineCatalog::run() {
 
         if (stop) break;
         if (refresh) doRefresh();
+        if (appUpdate) doAppUpdateCheck();
         if (download) doDownload(item);
         svcSleepThread(40 * 1000 * 1000LL);
     }
@@ -925,6 +944,66 @@ void OnlineCatalog::doRefresh() {
         LOG_ERROR("online: index failed: %s", err.c_str());
     }
     mutexUnlock(&mutex_);
+}
+
+void OnlineCatalog::doAppUpdateCheck() {
+    LOG_INFO("online: checking for app updates");
+    std::string body;
+    std::string err;
+    bool ok = false;
+    {
+        HttpsClient client;
+        if (!client.get("api.github.com", "/repos/Bizzerowasnotavailable/NX-spaces/releases/latest", &err)) {
+            ok = false;
+        } else if (client.status() != 200) {
+            char msg[64];
+            snprintf(msg, sizeof(msg), "HTTP %d", client.status());
+            err = msg;
+        } else {
+            ok = client.readBody(&body, 65536, &err);
+        }
+    }
+
+    std::string latest;
+    if (ok) {
+        // Find "tag_name" in the JSON.
+        size_t pos = body.find("\"tag_name\"");
+        if (pos != std::string::npos) {
+            size_t colon = body.find(':', pos);
+            if (colon != std::string::npos) {
+                size_t q1 = body.find('"', colon);
+                if (q1 != std::string::npos) {
+                    size_t q2 = body.find('"', q1 + 1);
+                    if (q2 != std::string::npos) {
+                        latest = body.substr(q1 + 1, q2 - q1 - 1);
+                    }
+                }
+            }
+        }
+    }
+
+    bool available = false;
+    if (!latest.empty()) {
+        // Strip leading 'v'.
+        std::string v = latest;
+        if (!v.empty() && (v[0] == 'v' || v[0] == 'V')) v = v.substr(1);
+        // Compare to client version "0.5.2".
+        if (v != "0.5.2") {
+            available = true;
+        }
+    }
+
+    mutexLock(&mutex_);
+    appUpdateChecked_ = true;
+    appUpdateAvailable_ = available;
+    appLatestVersion_ = latest;
+    mutexUnlock(&mutex_);
+
+    if (ok) {
+        LOG_INFO("online: latest release %s (update available: %s)", latest.c_str(), available ? "yes" : "no");
+    } else {
+        LOG_WARN("online: app update check failed: %s", err.c_str());
+    }
 }
 
 void OnlineCatalog::doDownload(const RemoteItem& item) {

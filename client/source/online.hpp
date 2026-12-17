@@ -41,6 +41,11 @@ public:
         std::string downloadMessage;
         std::string notice;  // last result text for the hub status line
         bool noticeError = false;
+
+        // App update check (GitHub latest release).
+        bool appUpdateChecked = false;
+        bool appUpdateAvailable = false;
+        std::string appLatestVersion;
     };
 
     OnlineCatalog() = default;
@@ -51,6 +56,7 @@ public:
     bool start();
     void shutdown();
     void refreshIndex();
+    void checkAppUpdate();
     void download(const RemoteItem& item);
     void poll(Status* out);
 
@@ -58,6 +64,7 @@ private:
     static void threadProc(void* arg);
     void run();
     void doRefresh();
+    void doAppUpdateCheck();
     void doDownload(const RemoteItem& item);
 
     Mutex mutex_{};
@@ -68,7 +75,12 @@ private:
 
     bool wantRefresh_ = false;
     bool wantDownload_ = false;
+    bool wantAppUpdate_ = false;
     RemoteItem downloadItem_;
+
+    bool appUpdateChecked_ = false;
+    bool appUpdateAvailable_ = false;
+    std::string appLatestVersion_;
 
     IndexState indexState_ = IndexState::Idle;
     std::string indexMessage_;

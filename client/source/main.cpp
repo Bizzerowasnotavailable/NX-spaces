@@ -166,6 +166,7 @@ int main(int argc, char* argv[]) {
             LOG_WARN("online: worker did not start; online features are off");
         } else {
             online.refreshIndex();
+            online.checkAppUpdate();
         }
     }
     OnlineCatalog::Status onlineStatus;
@@ -209,6 +210,7 @@ int main(int argc, char* argv[]) {
     u64 fpsTick = armGetSystemTick();
     bool loggedHubFrame = false;
     bool loggedGameFrame = false;
+    bool appUpdateNotified = false;
 
     while (running && appletMainLoop()) {
         padUpdate(&pad);
@@ -217,6 +219,12 @@ int main(int argc, char* argv[]) {
 
         if (mode == Mode::Hub) {
             online.poll(&onlineStatus);
+            if (onlineStatus.appUpdateChecked && onlineStatus.appUpdateAvailable && !appUpdateNotified) {
+                appUpdateNotified = true;
+                std::string msg = "Update available: " + onlineStatus.appLatestVersion;
+                setToast(msg, false);
+                LOG_INFO("hub: %s", msg.c_str());
+            }
             if (onlineStatus.downloadDone) {
                 if (onlineStatus.downloadOk) {
                     LOG_INFO("hub: download finished, rescanning library");
