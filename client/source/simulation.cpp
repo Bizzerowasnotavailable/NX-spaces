@@ -223,7 +223,8 @@ void Simulation::releaseHeld(bool logIt) {
         if (heldAddon_ >= 0 && heldAddon_ < static_cast<int>(spawned_.size())) {
             SpawnedAddon& s = spawned_[static_cast<size_t>(heldAddon_)];
             s.held = false;
-            s.vel = {0.0f, 0.0f, 0.0f};
+            // Give the dropped add-on a throw velocity so it can be tossed.
+            s.vel = { -sinf(camYaw_) * 6.0f, playerVel_.y + 2.0f, -cosf(camYaw_) * 6.0f };
             if (logIt) {
                 const char* title = "add-on";
                 if (s.addonIndex >= 0 && s.addonIndex < static_cast<int>(addons_.size())) {
