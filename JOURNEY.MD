@@ -44,6 +44,7 @@ This file records decisions, progress, test notes, and next steps for NX-spaces.
 - Rust: `cargo test` passes 5/5; `cargo build --release` succeeds; base pack validates with 4 entries and metadata.
 - Switch client: builds cleanly on Windows devkitA64 with the new `-lpng` link and hub code.
 - New output: `client/NX-spaces.nro` -> `dist/NX-spaces-v0.2.0.nro` (about 1.57 MB). Old `dist/NX-spaces-v0.1.0.nro` is kept for reference.
+- GitHub Actions run 50013781786 passed all four jobs: Rust tools tests/builds on Ubuntu, Windows, and macOS, plus the Switch NRO build in the devkitPro container.
 - **v0.1.0 was tested on a real Switch by the user and looked fine.**
 - **v0.2.0 (hub build) is not yet tested on real Switch hardware.**
 
