@@ -1,14 +1,15 @@
 # NX-spaces game pack format (v1)
 
-A game pack is a ZIP file with the extension `.nxgame`. It contains exactly three files at the ZIP root:
+A game pack is a ZIP file with the extension `.nxgame`. It contains these files at the ZIP root (no subfolders):
 
 | File | Required | Limit | Purpose |
 | --- | --- | --- | --- |
 | `activity.png` | yes | 4 MB | Square PNG activity icon, up to 2048x2048 |
 | `map.nxmap` | yes | 2 MB | UTF-8 text map (boxes and triggers) |
 | `main.lua` | yes | 2 MB | UTF-8 Lua script for events and game logic |
+| `pack.ini` | no | 8 KB | Optional title, author, version, and description |
 
-The Rust packer writes uncompressed (stored) ZIP entries. The Switch client can also read deflate-compressed entries. Do not put the three files inside a subfolder.
+The Rust packer writes uncompressed (stored) ZIP entries. The Switch client can also read deflate-compressed entries.
 
 Use the tools:
 
@@ -19,15 +20,35 @@ nxspaces new <folder>
 nxspaces info <pack.nxgame>
 ```
 
-## Client load order
+## Content Hub library
 
-On startup the client tries these paths in order and uses the first valid pack:
+On startup the hub scans the installed content:
 
-1. `sdmc:/switch/NX-spaces/games/active.nxgame`
-2. `sdmc:/switch/NX-spaces/games/base_sandbox.nxgame`
-3. `romfs:/games/base_sandbox.nxgame` (bundled)
+1. `romfs:/games/base_sandbox.nxgame` (bundled, always listed first)
+2. Every `*.nxgame` file in `sdmc:/switch/NX-spaces/games/`, sorted by file name
 
-Errors go to `sdmc:/switch/NX-spaces/log.txt` and stdout.
+The hub shows up to 31 packs. Each pack is checked on load. If the ZIP, PNG icon, map, or metadata is invalid, the pack is skipped, the hub shows a skipped-pack count, and the reason goes to `sdmc:/switch/NX-spaces/log.txt` and stdout.
+
+## `pack.ini` (optional)
+
+Simple `key = value` text. Empty lines and lines starting with `#` are ignored. Keys are case-insensitive. Values must use printable ASCII characters (32 to 126). Unknown keys are an error in `nxspaces validate`.
+
+| Key | Max characters | Purpose |
+| --- | --- | --- |
+| `title` | 48 | Card title. Default: file name with words split on `_`, `-`, and `.` |
+| `author` | 40 | Creator name shown on the card |
+| `version` | 20 | Pack version, for example `0.1.0` |
+| `description` | 320 | Short text for the card and hub footer |
+
+Empty values are treated as not set. Text is shown on the hub in uppercase; keep it short so it fits the cards.
+
+```ini
+# NX-spaces pack metadata (optional)
+title = Base Sandbox
+author = NX-spaces team
+version = 0.1.0
+description = Explore the plaza, collect 12 gold cubes, and reach the tower beacon.
+```
 
 ## `map.nxmap` format
 

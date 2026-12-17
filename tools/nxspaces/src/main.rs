@@ -5,11 +5,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 const REQUIRED: [&str; 3] = ["activity.png", "map.nxmap", "main.lua"];
+const OPTIONAL: [&str; 1] = ["pack.ini"];
 const MAX_ENTITIES: usize = 256;
 const MAX_NAME: usize = 31;
 const MAX_PNG: usize = 4 * 1024 * 1024;
 const MAX_MAP: usize = 2 * 1024 * 1024;
 const MAX_LUA: usize = 2 * 1024 * 1024;
+const MAX_INI: usize = 8 * 1024;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -51,7 +53,8 @@ USAGE:
 A game pack is a ZIP file with these files at the root:
   activity.png   square PNG icon, max 2048x2048
   map.nxmap      NX-spaces map text (see docs/FORMAT.md)
-  main.lua       sandboxed Lua game logic"
+  main.lua       sandboxed Lua game logic
+  pack.ini       optional title, author, version, description"
     );
 }
 
@@ -101,6 +104,9 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
     };
     let summary = validate_files(&files)?;
     println!("OK: {}", path.display());
+    if let Some(title) = &summary.meta.title {
+        println!("title: {title}");
+    }
     println!(
         "icon {}x{}, {} boxes, {} triggers, spawn {:?}",
         summary.png_w, summary.png_h, summary.boxes, summary.triggers, summary.spawn
@@ -120,6 +126,18 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
         println!("  {name}: {} bytes", bytes.len());
     }
     let summary = validate_files(&files)?;
+    if let Some(title) = &summary.meta.title {
+        println!("title: {title}");
+    }
+    if let Some(author) = &summary.meta.author {
+        println!("author: {author}");
+    }
+    if let Some(version) = &summary.meta.version {
+        println!("version: {version}");
+    }
+    if let Some(description) = &summary.meta.description {
+        println!("description: {description}");
+    }
     println!(
         "valid: icon {}x{}, {} boxes, {} triggers, spawn {:?}",
         summary.png_w, summary.png_h, summary.boxes, summary.triggers, summary.spawn
@@ -132,7 +150,7 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
         return Err("usage: nxspaces new <dir>".into());
     }
     let dir = Path::new(&args[0]);
-    for name in REQUIRED {
+    for name in REQUIRED.iter().chain(OPTIONAL.iter()) {
         if dir.join(name).exists() {
             return Err(format!("refusing to overwrite {}/{}", dir.display(), name));
         }
@@ -141,6 +159,7 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
     fs::write(dir.join("activity.png"), template_png()).map_err(|e| e.to_string())?;
     fs::write(dir.join("map.nxmap"), TEMPLATE_MAP).map_err(|e| e.to_string())?;
     fs::write(dir.join("main.lua"), TEMPLATE_LUA).map_err(|e| e.to_string())?;
+    fs::write(dir.join("pack.ini"), TEMPLATE_INI).map_err(|e| e.to_string())?;
     let files = load_dir(dir)?;
     validate_files(&files)?;
     println!("new game template created in {}", dir.display());
@@ -152,6 +171,14 @@ fn cmd_new(args: &[String]) -> Result<(), String> {
 // Loading and validation
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Default)]
+struct PackMeta {
+    title: Option<String>,
+    author: Option<String>,
+    version: Option<String>,
+    description: Option<String>,
+}
+
 #[derive(Debug)]
 struct Summary {
     png_w: u32,
@@ -159,6 +186,7 @@ struct Summary {
     boxes: usize,
     triggers: usize,
     spawn: Option<[f32; 3]>,
+    meta: PackMeta,
 }
 
 fn load_dir(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
@@ -171,6 +199,13 @@ fn load_dir(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         let data = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         files.insert(name.to_string(), data);
     }
+    for name in OPTIONAL {
+        let path = dir.join(name);
+        if path.exists() {
+            let data = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            files.insert(name.to_string(), data);
+        }
+    }
     Ok(files)
 }
 
@@ -180,8 +215,10 @@ fn validate_files(files: &BTreeMap<String, Vec<u8>>) -> Result<Summary, String> 
             return Err(format!("missing required file: {name}"));
         }
     }
-    if files.len() != REQUIRED.len() {
-        return Err("game pack must contain exactly activity.png, map.nxmap and main.lua".into());
+    for name in files.keys() {
+        if !REQUIRED.contains(&name.as_str()) && !OPTIONAL.contains(&name.as_str()) {
+            return Err(format!("unexpected file in pack: {name}"));
+        }
     }
 
     let png = &files["activity.png"];
@@ -200,13 +237,70 @@ fn validate_files(files: &BTreeMap<String, Vec<u8>>) -> Result<Summary, String> 
     let (png_w, png_h) = validate_png(png)?;
     let (boxes, triggers, spawn) = validate_map(map)?;
     validate_lua(lua)?;
+    let meta = match files.get("pack.ini") {
+        Some(ini) => validate_ini(ini)?,
+        None => PackMeta::default(),
+    };
     Ok(Summary {
         png_w,
         png_h,
         boxes,
         triggers,
         spawn,
+        meta,
     })
+}
+
+fn validate_ini(data: &[u8]) -> Result<PackMeta, String> {
+    if data.len() > MAX_INI {
+        return Err("pack.ini is too large (max 8 KB)".into());
+    }
+    if data.contains(&0) {
+        return Err("pack.ini contains NUL bytes".into());
+    }
+    let text = std::str::from_utf8(data).map_err(|_| "pack.ini is not valid UTF-8 text".to_string())?;
+    let mut meta = PackMeta::default();
+    for (idx, raw) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key_raw, value_raw) = line
+            .split_once('=')
+            .ok_or_else(|| format!("pack.ini line {line_no}: expected key = value"))?;
+        let key = key_raw.trim().to_ascii_lowercase();
+        let value = value_raw.trim();
+        if key.is_empty() {
+            return Err(format!("pack.ini line {line_no}: empty key"));
+        }
+        if !value.bytes().all(|b| (32..=126).contains(&b)) {
+            return Err(format!("pack.ini line {line_no}: value must use printable ASCII characters"));
+        }
+        let limit = match key.as_str() {
+            "title" => 48,
+            "author" => 40,
+            "version" => 20,
+            "description" => 320,
+            other => {
+                return Err(format!(
+                    "pack.ini line {line_no}: unknown key '{other}' (use title, author, version, description)"
+                ))
+            }
+        };
+        if value.chars().count() > limit {
+            return Err(format!("pack.ini line {line_no}: {key} is too long (max {limit} characters)"));
+        }
+        let stored = if value.is_empty() { None } else { Some(value.to_string()) };
+        match key.as_str() {
+            "title" => meta.title = stored,
+            "author" => meta.author = stored,
+            "version" => meta.version = stored,
+            "description" => meta.description = stored,
+            _ => unreachable!(),
+        }
+    }
+    Ok(meta)
 }
 
 fn be_u32(b: &[u8], off: usize) -> u32 {
@@ -658,6 +752,12 @@ fn push_png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc32(&crc_data).to_be_bytes());
 }
 
+const TEMPLATE_INI: &str = "# NX-spaces pack metadata (optional)\n\
+title = My Game\n\
+author = Your Name\n\
+version = 0.1.0\n\
+description = A small sandbox game built with NX-spaces.\n";
+
 const TEMPLATE_MAP: &str = "# My NX-spaces map (format v1)\n\
 # box <name> <x> <y> <z> <sizeX> <sizeY> <sizeZ> <r> <g> <b> [flags...]\n\
 sky 0.38 0.66 0.93\n\
@@ -713,6 +813,30 @@ mod tests {
         let back = read_zip(&zip).expect("zip must read");
         assert_eq!(files, back);
         validate_files(&back).expect("packed files must validate");
+    }
+
+    #[test]
+    fn optional_pack_ini_is_validated_and_packed() {
+        let mut files = sample();
+        files.insert(
+            "pack.ini".to_string(),
+            b"# meta\ntitle = Base Sandbox\nauthor = NX-spaces team\nversion = 0.2.0\ndescription = Collect the cubes.\n".to_vec(),
+        );
+        let summary = validate_files(&files).expect("pack.ini must validate");
+        assert_eq!(summary.meta.title.as_deref(), Some("Base Sandbox"));
+        let zip = build_zip(&files).expect("zip must build");
+        let back = read_zip(&zip).expect("zip must read");
+        assert!(back.contains_key("pack.ini"));
+        validate_files(&back).expect("packed files must validate");
+    }
+
+    #[test]
+    fn bad_pack_ini_is_rejected() {
+        let mut files = sample();
+        files.insert("pack.ini".to_string(), b"unknown = value\n".to_vec());
+        assert!(validate_files(&files).is_err());
+        files.insert("pack.ini".to_string(), b"title = Caf\xc3\xa9\n".to_vec());
+        assert!(validate_files(&files).is_err());
     }
 
     #[test]

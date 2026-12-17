@@ -1,5 +1,7 @@
 #include "game_pack.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -7,17 +9,20 @@
 #include <minizip/unzip.h>
 
 #include "logger.hpp"
+#include "png_decode.hpp"
 
 namespace {
 
 constexpr size_t kMaxPngSize = 4 * 1024 * 1024;
 constexpr size_t kMaxMapSize = 2 * 1024 * 1024;
 constexpr size_t kMaxLuaSize = 2 * 1024 * 1024;
+constexpr size_t kMaxIniSize = 8 * 1024;
 
-bool readEntry(unzFile zf, const char* name, size_t maxSize, std::vector<uint8_t>* out, std::string* err) {
+bool readEntry(unzFile zf, const char* name, size_t maxSize, bool required, std::vector<uint8_t>* out, std::string* err) {
     out->clear();
     int rc = unzLocateFile(zf, name, 1);
     if (rc != UNZ_OK) {
+        if (!required) return true;
         if (err) *err = std::string("missing entry in pack: ") + name;
         return false;
     }
@@ -30,6 +35,7 @@ bool readEntry(unzFile zf, const char* name, size_t maxSize, std::vector<uint8_t
         return false;
     }
     if (info.uncompressed_size == 0) {
+        if (!required) return true;
         if (err) *err = std::string("entry is empty: ") + name;
         return false;
     }
@@ -69,62 +75,58 @@ bool readEntry(unzFile zf, const char* name, size_t maxSize, std::vector<uint8_t
     return true;
 }
 
-bool inspectPng(const std::vector<uint8_t>& data, uint32_t* w, uint32_t* h, std::string* err) {
-    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-    if (data.size() < 33) {
-        if (err) *err = "activity.png is too small to be a PNG";
-        return false;
-    }
-    if (memcmp(data.data(), sig, 8) != 0) {
-        if (err) *err = "activity.png is not a PNG file";
-        return false;
-    }
-    if (memcmp(data.data() + 12, "IHDR", 4) != 0) {
-        if (err) *err = "activity.png has no IHDR chunk";
-        return false;
-    }
+std::string trim(const std::string& in) {
+    size_t a = 0;
+    while (a < in.size() && std::isspace(static_cast<unsigned char>(in[a]))) ++a;
+    size_t b = in.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(in[b - 1]))) --b;
+    return in.substr(a, b - a);
+}
 
-    uint32_t width = (static_cast<uint32_t>(data[16]) << 24) |
-                     (static_cast<uint32_t>(data[17]) << 16) |
-                     (static_cast<uint32_t>(data[18]) << 8) |
-                     static_cast<uint32_t>(data[19]);
-    uint32_t height = (static_cast<uint32_t>(data[20]) << 24) |
-                      (static_cast<uint32_t>(data[21]) << 16) |
-                      (static_cast<uint32_t>(data[22]) << 8) |
-                      static_cast<uint32_t>(data[23]);
-    if (width == 0 || height == 0 || width > 2048 || height > 2048) {
-        if (err) *err = "activity.png has unsupported dimensions (max 2048x2048)";
-        return false;
-    }
-    if (width != height) {
-        if (err) *err = "activity.png must be square";
-        return false;
-    }
-
-    // Check that the file ends with an IEND chunk.
-    bool hasIend = false;
-    for (size_t i = 8; i + 12 <= data.size();) {
-        uint32_t len = (static_cast<uint32_t>(data[i]) << 24) |
-                       (static_cast<uint32_t>(data[i + 1]) << 16) |
-                       (static_cast<uint32_t>(data[i + 2]) << 8) |
-                       static_cast<uint32_t>(data[i + 3]);
-        if (i + 12 + len > data.size()) {
-            break;
+std::string prettyName(const std::string& name) {
+    std::string out;
+    bool cap = true;
+    for (char ch : name) {
+        unsigned char c = static_cast<unsigned char>(ch);
+        if (c == '_' || c == '-' || c == '.') {
+            out += ' ';
+            cap = true;
+        } else {
+            out += static_cast<char>(cap ? std::toupper(c) : std::tolower(c));
+            cap = false;
         }
-        if (memcmp(data.data() + i + 4, "IEND", 4) == 0) {
-            hasIend = true;
-            break;
-        }
-        i += 12 + len;
     }
-    if (!hasIend) {
-        if (err) *err = "activity.png is incomplete (no IEND chunk)";
-        return false;
-    }
+    return trim(out);
+}
 
-    *w = width;
-    *h = height;
-    return true;
+void parsePackIni(const std::vector<uint8_t>& data, GamePack* pack) {
+    std::string text(reinterpret_cast<const char*>(data.data()), data.size());
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t nl = text.find('\n', pos);
+        if (nl == std::string::npos) nl = text.size();
+        std::string line = trim(text.substr(pos, nl - pos));
+        if (!line.empty() && line[0] != '#') {
+            size_t eq = line.find('=');
+            if (eq != std::string::npos) {
+                std::string key = trim(line.substr(0, eq));
+                std::string value = trim(line.substr(eq + 1));
+                std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (key == "title" && !value.empty()) {
+                    pack->title = value.substr(0, 48);
+                    pack->hasTitle = true;
+                } else if (key == "author") {
+                    pack->author = value.substr(0, 40);
+                } else if (key == "version") {
+                    pack->version = value.substr(0, 20);
+                } else if (key == "description") {
+                    pack->description = value.substr(0, 320);
+                }
+            }
+        }
+        if (nl == text.size()) break;
+        pos = nl + 1;
+    }
 }
 
 } // namespace
@@ -145,9 +147,11 @@ bool loadGamePack(const char* zipPath, GamePack* out, std::string* err) {
     std::vector<uint8_t> png;
     std::vector<uint8_t> map;
     std::vector<uint8_t> lua;
-    bool ok = readEntry(zf, "activity.png", kMaxPngSize, &png, err) &&
-              readEntry(zf, "map.nxmap", kMaxMapSize, &map, err) &&
-              readEntry(zf, "main.lua", kMaxLuaSize, &lua, err);
+    std::vector<uint8_t> ini;
+    bool ok = readEntry(zf, "activity.png", kMaxPngSize, true, &png, err) &&
+              readEntry(zf, "map.nxmap", kMaxMapSize, true, &map, err) &&
+              readEntry(zf, "main.lua", kMaxLuaSize, true, &lua, err) &&
+              readEntry(zf, "pack.ini", kMaxIniSize, false, &ini, err);
     unzClose(zf);
     if (!ok) {
         return false;
@@ -160,20 +164,39 @@ bool loadGamePack(const char* zipPath, GamePack* out, std::string* err) {
     if (slash != std::string::npos) {
         pack.name = pack.name.substr(slash + 1);
     }
-    if (pack.name.size() > 4 && pack.name.substr(pack.name.size() - 4) == ".nxgame") {
-        pack.name = pack.name.substr(0, pack.name.size() - 4);
+    if (pack.name.size() > 7 && pack.name.substr(pack.name.size() - 7) == ".nxgame") {
+        pack.name = pack.name.substr(0, pack.name.size() - 7);
     }
 
-    if (!inspectPng(png, &pack.iconWidth, &pack.iconHeight, err)) {
+    uint32_t iconW = 0, iconH = 0;
+    std::vector<uint8_t> decoded;
+    if (!decodePng(png.data(), png.size(), &decoded, &iconW, &iconH, err)) {
+        if (err) *err = std::string("activity.png: ") + *err;
         return false;
     }
+    pack.iconWidth = iconW;
+    pack.iconHeight = iconH;
+    if (iconW == kPackIconSize && iconH == kPackIconSize) {
+        pack.iconRgba = std::move(decoded);
+    } else {
+        resizeRgba(decoded, iconW, iconH, &pack.iconRgba, kPackIconSize, kPackIconSize);
+    }
+
     pack.mapText.assign(reinterpret_cast<const char*>(map.data()), map.size());
     pack.luaText.assign(reinterpret_cast<const char*>(lua.data()), lua.size());
+    if (!ini.empty()) {
+        parsePackIni(ini, &pack);
+    }
+    if (!pack.hasTitle) {
+        pack.title = prettyName(pack.name);
+        if (pack.title.empty()) pack.title = "Untitled Game";
+    }
 
-    LOG_INFO("pack '%s': activity.png %ux%u, map.nxmap %u bytes, main.lua %u bytes",
-             pack.name.c_str(), pack.iconWidth, pack.iconHeight,
+    LOG_INFO("pack '%s': title '%s', icon %ux%u, map.nxmap %u bytes, main.lua %u bytes, pack.ini %s",
+             pack.name.c_str(), pack.title.c_str(), pack.iconWidth, pack.iconHeight,
              static_cast<unsigned>(pack.mapText.size()),
-             static_cast<unsigned>(pack.luaText.size()));
-    *out = pack;
+             static_cast<unsigned>(pack.luaText.size()),
+             ini.empty() ? "none" : "present");
+    *out = std::move(pack);
     return true;
 }

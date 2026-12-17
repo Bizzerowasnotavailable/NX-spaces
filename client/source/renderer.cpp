@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "logger.hpp"
+#include "png_decode.hpp"
 
 namespace {
 
@@ -19,6 +20,8 @@ constexpr uint32_t kMaxDraws = MAX_ENTITIES + 8;
 constexpr uint32_t kUboMemSize = ((kUboStride * kMaxDraws) + 4095) & ~4095u;
 constexpr uint32_t kVertexMemSize = 4096;
 constexpr uint32_t kIndexMemSize = 4096;
+constexpr uint32_t kUiVboSize = 1024 * 1024;
+constexpr uint32_t kMaxUiVerts = kUiVboSize / 32;
 
 struct Vertex {
     float pos[3];
@@ -77,6 +80,7 @@ constexpr DkVtxBufferState kVertexBufferState[] = {
 };
 
 static_assert(kMaxDraws <= (1u << 16), "draw slot index overflow");
+static_assert(sizeof(UiVertex) == 32, "UiVertex must be tightly packed for the UI VBO");
 
 } // namespace
 
@@ -142,7 +146,9 @@ bool Renderer::init(Vec3 skyColor) {
     codeMem_ = dkMemBlockCreate(&memMaker);
     codeOffset_ = 0;
     if (!codeMem_ || !loadShader(&vsh_, "romfs:/shaders/world_vsh.dksh") ||
-        !loadShader(&fsh_, "romfs:/shaders/world_fsh.dksh")) {
+        !loadShader(&fsh_, "romfs:/shaders/world_fsh.dksh") ||
+        !loadShader(&uiVsh_, "romfs:/shaders/ui_vsh.dksh") ||
+        !loadShader(&uiFsh_, "romfs:/shaders/ui_fsh.dksh")) {
         return false;
     }
 
@@ -195,6 +201,11 @@ bool Renderer::init(Vec3 skyColor) {
     queue_ = dkQueueCreate(&queueMaker);
     if (!queue_) {
         LOG_ERROR("renderer: could not create graphics queue");
+        return false;
+    }
+
+    if (!initUiResources()) {
+        LOG_ERROR("renderer: could not create hub UI resources");
         return false;
     }
 
@@ -285,6 +296,14 @@ void Renderer::shutdown() {
     if (idxMem_) { dkMemBlockDestroy(idxMem_); idxMem_ = nullptr; }
     if (depthMem_) { dkMemBlockDestroy(depthMem_); depthMem_ = nullptr; }
     if (framebufferMem_) { dkMemBlockDestroy(framebufferMem_); framebufferMem_ = nullptr; }
+    for (int i = 0; i < kMaxTextures; ++i) {
+        destroyTextureSlot(i);
+    }
+    fontReady_ = false;
+    iconCount_ = 0;
+    if (uiVboMem_) { dkMemBlockDestroy(uiVboMem_); uiVboMem_ = nullptr; }
+    if (imageDescMem_) { dkMemBlockDestroy(imageDescMem_); imageDescMem_ = nullptr; }
+    if (samplerDescMem_) { dkMemBlockDestroy(samplerDescMem_); samplerDescMem_ = nullptr; }
     if (codeMem_) { dkMemBlockDestroy(codeMem_); codeMem_ = nullptr; }
     if (device_) {
         dkDeviceDestroy(device_);
@@ -316,6 +335,305 @@ void Renderer::drawBox(const Mat4& viewProj, const Mat4& model, Vec3 color, floa
     dkCmdBufBindUniformBuffer(cmdbuf_, DkStage_Vertex, 0, addr, kUboStride);
     dkCmdBufBindUniformBuffer(cmdbuf_, DkStage_Fragment, 0, addr, kUboStride);
     dkCmdBufDrawIndexed(cmdbuf_, DkPrimitive_Triangles, 36, 1, 0, 0, 0);
+}
+
+bool Renderer::initUiResources() {
+    DkMemBlockMaker memMaker;
+
+    dkMemBlockMakerDefaults(&memMaker, device_, kUiVboSize);
+    uiVboMem_ = dkMemBlockCreate(&memMaker);
+    if (!uiVboMem_) {
+        LOG_ERROR("renderer: could not create UI vertex buffer");
+        return false;
+    }
+    uiVboGpu_ = dkMemBlockGetGpuAddr(uiVboMem_);
+
+    dkMemBlockMakerDefaults(&memMaker, device_, 4096);
+    imageDescMem_ = dkMemBlockCreate(&memMaker);
+    samplerDescMem_ = dkMemBlockCreate(&memMaker);
+    if (!imageDescMem_ || !samplerDescMem_) {
+        LOG_ERROR("renderer: could not create descriptor memory");
+        return false;
+    }
+    imageDescGpu_ = dkMemBlockGetGpuAddr(imageDescMem_);
+    samplerDescGpu_ = dkMemBlockGetGpuAddr(samplerDescMem_);
+
+    if (!loadFontTexture()) {
+        return false;
+    }
+    return true;
+}
+
+bool Renderer::loadFontTexture() {
+    std::vector<uint8_t> rgba;
+    uint32_t w = 0, h = 0;
+    std::string err;
+    if (!loadPngFile("romfs:/fonts/ui_font.png", &rgba, &w, &h, &err)) {
+        LOG_ERROR("renderer: could not load UI font: %s", err.c_str());
+        return false;
+    }
+    if (w != static_cast<uint32_t>(ui_font::kAtlasW) || h != static_cast<uint32_t>(ui_font::kAtlasH)) {
+        LOG_ERROR("renderer: UI font has wrong size %ux%u (expected %dx%d)", w, h, ui_font::kAtlasW, ui_font::kAtlasH);
+        return false;
+    }
+    TextureUpload up{rgba.data(), w, h};
+    if (!uploadTextures(0, &up, 1)) {
+        return false;
+    }
+    fontReady_ = true;
+    LOG_INFO("renderer: UI font atlas %ux%u loaded", w, h);
+    return true;
+}
+
+void Renderer::destroyTextureSlot(int slot) {
+    if (slot < 0 || slot >= kMaxTextures) return;
+    if (textures_[slot].mem) {
+        dkMemBlockDestroy(textures_[slot].mem);
+        textures_[slot].mem = nullptr;
+    }
+    textures_[slot].valid = false;
+}
+
+bool Renderer::uploadTextures(int firstSlot, const TextureUpload* uploads, int count) {
+    if (count <= 0) return true;
+    if (firstSlot < 0 || firstSlot + count > kMaxTextures || !uploads) {
+        LOG_ERROR("renderer: bad texture upload range");
+        return false;
+    }
+    if (!cmdbuf_ || !queue_ || !imageDescMem_ || !samplerDescMem_) {
+        return false;
+    }
+
+    dkQueueWaitIdle(queue_);
+    for (int i = 0; i < count; ++i) {
+        destroyTextureSlot(firstSlot + i);
+    }
+
+    struct Pending {
+        int slot;
+        TextureUpload up;
+        uint32_t offset;
+    };
+    std::vector<Pending> pending;
+    pending.reserve(static_cast<size_t>(count));
+    size_t total = 0;
+    for (int i = 0; i < count; ++i) {
+        const TextureUpload& up = uploads[i];
+        if (!up.rgba || up.width == 0 || up.height == 0 || up.width > 2048 || up.height > 2048) {
+            LOG_ERROR("renderer: invalid texture upload at slot %d", firstSlot + i);
+            return false;
+        }
+        if ((up.width * 4u) % DK_IMAGE_LINEAR_STRIDE_ALIGNMENT != 0) {
+            LOG_ERROR("renderer: texture width %u is not row-aligned", up.width);
+            return false;
+        }
+        total = (total + 255u) & ~static_cast<size_t>(255u);
+        uint32_t offset = static_cast<uint32_t>(total);
+        total += static_cast<size_t>(up.width) * up.height * 4u;
+        pending.push_back({firstSlot + i, up, offset});
+    }
+    if (total == 0) return false;
+    total = (total + 4095u) & ~static_cast<size_t>(4095u);
+
+    DkMemBlockMaker memMaker;
+    dkMemBlockMakerDefaults(&memMaker, device_, static_cast<uint32_t>(total));
+    DkMemBlock staging = dkMemBlockCreate(&memMaker);
+    if (!staging) {
+        LOG_ERROR("renderer: could not create texture staging memory");
+        return false;
+    }
+    uint8_t* stageCpu = static_cast<uint8_t*>(dkMemBlockGetCpuAddr(staging));
+    DkGpuAddr stageGpu = dkMemBlockGetGpuAddr(staging);
+
+    for (const Pending& p : pending) {
+        memcpy(stageCpu + p.offset, p.up.rgba, static_cast<size_t>(p.up.width) * p.up.height * 4u);
+
+        DkImageLayoutMaker layoutMaker;
+        dkImageLayoutMakerDefaults(&layoutMaker, device_);
+        layoutMaker.flags = DkImageFlags_Usage2DEngine;
+        layoutMaker.format = DkImageFormat_RGBA8_Unorm;
+        layoutMaker.dimensions[0] = p.up.width;
+        layoutMaker.dimensions[1] = p.up.height;
+        DkImageLayout layout;
+        dkImageLayoutInitialize(&layout, &layoutMaker);
+        uint64_t imgSize = dkImageLayoutGetSize(&layout);
+        uint32_t imgAlign = dkImageLayoutGetAlignment(&layout);
+        uint64_t aligned = (imgSize + imgAlign - 1u) & ~static_cast<uint64_t>(imgAlign - 1u);
+        uint32_t memSize = static_cast<uint32_t>((aligned + 4095u) & ~static_cast<uint64_t>(4095u));
+
+        dkMemBlockMakerDefaults(&memMaker, device_, memSize);
+        memMaker.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
+        DkMemBlock mem = dkMemBlockCreate(&memMaker);
+        if (!mem) {
+            LOG_ERROR("renderer: could not create texture memory for slot %d", p.slot);
+            dkMemBlockDestroy(staging);
+            for (const Pending& q : pending) destroyTextureSlot(q.slot);
+            return false;
+        }
+        textures_[p.slot].mem = mem;
+        dkImageInitialize(&textures_[p.slot].image, &layout, mem, 0);
+        textures_[p.slot].valid = true;
+    }
+
+    dkCmdBufClear(cmdbuf_);
+    dkCmdBufAddMemory(cmdbuf_, cmdbufMem_, 0, kCmdMemSize);
+
+    DkSampler sampler;
+    dkSamplerDefaults(&sampler);
+    sampler.minFilter = DkFilter_Linear;
+    sampler.magFilter = DkFilter_Linear;
+    sampler.wrapMode[0] = DkWrapMode_ClampToEdge;
+    sampler.wrapMode[1] = DkWrapMode_ClampToEdge;
+    sampler.wrapMode[2] = DkWrapMode_ClampToEdge;
+    DkSamplerDescriptor samplerDesc;
+    dkSamplerDescriptorInitialize(&samplerDesc, &sampler);
+    dkCmdBufPushData(cmdbuf_, samplerDescGpu_, &samplerDesc, sizeof(samplerDesc));
+
+    for (const Pending& p : pending) {
+        DkImageView view;
+        dkImageViewDefaults(&view, &textures_[p.slot].image);
+        DkImageDescriptor imgDesc;
+        dkImageDescriptorInitialize(&imgDesc, &view, false, false);
+        dkCmdBufPushData(cmdbuf_, imageDescGpu_ + static_cast<DkGpuAddr>(p.slot) * DK_IMAGE_DESCRIPTOR_ALIGNMENT, &imgDesc, sizeof(imgDesc));
+
+        DkCopyBuf src{stageGpu + p.offset, 0, 0};
+        DkImageRect rect{0, 0, 0, p.up.width, p.up.height, 1};
+        dkCmdBufCopyBufferToImage(cmdbuf_, &src, &view, &rect, 0);
+    }
+
+    DkCmdList list = dkCmdBufFinishList(cmdbuf_);
+    dkQueueSubmitCommands(queue_, list);
+    dkQueueWaitIdle(queue_);
+    dkMemBlockDestroy(staging);
+    return true;
+}
+
+bool Renderer::setHubIcons(const std::vector<TextureUpload>& icons) {
+    if (!ready_ && !queue_) return false;
+    int count = static_cast<int>(icons.size());
+    if (count > kMaxTextures - 1) count = kMaxTextures - 1;
+    if (count < 0) count = 0;
+
+    dkQueueWaitIdle(queue_);
+    for (int i = count; i < iconCount_; ++i) {
+        destroyTextureSlot(1 + i);
+    }
+    iconCount_ = count;
+    if (count == 0) {
+        return true;
+    }
+    if (!uploadTextures(1, icons.data(), count)) {
+        iconCount_ = 0;
+        return false;
+    }
+    LOG_INFO("renderer: uploaded %d hub icon texture(s)", count);
+    return true;
+}
+
+void Renderer::renderHub(const UiFrame& frame, Vec3 clearColor) {
+    if (!ready_ || !fontReady_) {
+        return;
+    }
+
+    // Keep at most one frame in flight before touching the UI vertex buffer.
+    dkQueueWaitIdle(queue_);
+    int slot = dkQueueAcquireImage(queue_, swapchain_);
+    if (slot < 0 || slot >= static_cast<int>(kFbNum)) {
+        return;
+    }
+
+    dkCmdBufClear(cmdbuf_);
+    dkCmdBufAddMemory(cmdbuf_, cmdbufMem_, 0, kCmdMemSize);
+
+    DkImageView colorView;
+    dkImageViewDefaults(&colorView, &framebuffers_[slot]);
+    DkImageView depthView;
+    dkImageViewDefaults(&depthView, &depthImage_);
+    dkCmdBufBindRenderTarget(cmdbuf_, &colorView, &depthView);
+
+    DkViewport viewport = {0.0f, 0.0f, static_cast<float>(kFbWidth), static_cast<float>(kFbHeight), 0.0f, 1.0f};
+    DkScissor scissor = {0, 0, kFbWidth, kFbHeight};
+    dkCmdBufSetViewports(cmdbuf_, 0, &viewport, 1);
+    dkCmdBufSetScissors(cmdbuf_, 0, &scissor, 1);
+    dkCmdBufClearColorFloat(cmdbuf_, 0, DkColorMask_RGBA, clearColor.x, clearColor.y, clearColor.z, 1.0f);
+    dkCmdBufClearDepthStencil(cmdbuf_, true, 1.0f, 0xFF, 0);
+
+    struct Range {
+        uint32_t texture;
+        uint32_t first;
+        uint32_t count;
+    };
+    Range ranges[2 + kMaxTextures];
+    int rangeCount = 0;
+    uint32_t cursor = 0;
+    uint8_t* vbo = static_cast<uint8_t*>(dkMemBlockGetCpuAddr(uiVboMem_));
+
+    auto addRange = [&](uint32_t texture, const std::vector<UiVertex>& verts) {
+        if (verts.empty() || cursor >= kMaxUiVerts || rangeCount >= 2 + kMaxTextures) return;
+        uint32_t count = static_cast<uint32_t>(verts.size());
+        if (cursor + count > kMaxUiVerts) count = kMaxUiVerts - cursor;
+        if (count == 0) return;
+        memcpy(vbo + static_cast<size_t>(cursor) * sizeof(UiVertex), verts.data(), static_cast<size_t>(count) * sizeof(UiVertex));
+        ranges[rangeCount++] = {texture, cursor, count};
+        cursor += count;
+    };
+
+    addRange(0, frame.back);
+    for (const UiIconBatch& batch : frame.icons) {
+        if (batch.textureIndex >= 1 && static_cast<int>(batch.textureIndex) <= iconCount_) {
+            addRange(batch.textureIndex, batch.verts);
+        }
+    }
+    addRange(0, frame.front);
+
+    DkRasterizerState rasterizer;
+    DkColorState colorState;
+    DkBlendState blendState;
+    DkColorWriteState colorWriteState;
+    DkDepthStencilState depthState;
+    DkMultisampleState msState;
+    dkRasterizerStateDefaults(&rasterizer);
+    rasterizer.cullMode = DkFace_None;
+    dkColorStateDefaults(&colorState);
+    dkColorStateSetBlendEnable(&colorState, 0, true);
+    dkBlendStateDefaults(&blendState);
+    dkBlendStateSetFactors(&blendState, DkBlendFactor_One, DkBlendFactor_InvSrcAlpha, DkBlendFactor_One, DkBlendFactor_InvSrcAlpha);
+    dkColorWriteStateDefaults(&colorWriteState);
+    dkDepthStencilStateDefaults(&depthState);
+    depthState.depthTestEnable = false;
+    depthState.depthWriteEnable = false;
+    dkMultisampleStateDefaults(&msState);
+
+    DkShader const* shaders[] = {&uiVsh_, &uiFsh_};
+    dkCmdBufBindShaders(cmdbuf_, DkStageFlag_GraphicsMask, shaders, 2);
+    dkCmdBufBindRasterizerState(cmdbuf_, &rasterizer);
+    dkCmdBufBindMultisampleState(cmdbuf_, &msState);
+    dkCmdBufBindColorState(cmdbuf_, &colorState);
+    dkCmdBufBindBlendState(cmdbuf_, 0, &blendState);
+    dkCmdBufBindColorWriteState(cmdbuf_, &colorWriteState);
+    dkCmdBufBindDepthStencilState(cmdbuf_, &depthState);
+
+    const DkVtxAttribState attribs[] = {
+        {0, 0, offsetof(UiVertex, x), DkVtxAttribSize_2x32, DkVtxAttribType_Float, 0},
+        {0, 0, offsetof(UiVertex, u), DkVtxAttribSize_2x32, DkVtxAttribType_Float, 0},
+        {0, 0, offsetof(UiVertex, r), DkVtxAttribSize_4x32, DkVtxAttribType_Float, 0},
+    };
+    const DkVtxBufferState vbState[] = {{sizeof(UiVertex), 0}};
+    dkCmdBufBindVtxBuffer(cmdbuf_, 0, uiVboGpu_, kUiVboSize);
+    dkCmdBufBindVtxAttribState(cmdbuf_, attribs, 3);
+    dkCmdBufBindVtxBufferState(cmdbuf_, vbState, 1);
+    dkCmdBufBindImageDescriptorSet(cmdbuf_, imageDescGpu_, kMaxTextures);
+    dkCmdBufBindSamplerDescriptorSet(cmdbuf_, samplerDescGpu_, 1);
+
+    for (int i = 0; i < rangeCount; ++i) {
+        const Range& r = ranges[i];
+        dkCmdBufBindTexture(cmdbuf_, DkStage_Fragment, 0, dkMakeTextureHandle(r.texture, 0));
+        dkCmdBufDraw(cmdbuf_, DkPrimitive_Triangles, r.count, 1, r.first, 0);
+    }
+
+    DkCmdList list = dkCmdBufFinishList(cmdbuf_);
+    dkQueueSubmitCommands(queue_, list);
+    dkQueuePresentImage(queue_, swapchain_, slot);
 }
 
 void Renderer::render(const Snapshot& snap) {
