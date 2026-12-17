@@ -2,6 +2,38 @@
 
 This file records decisions, progress, test notes, and next steps for NX-spaces. Update it after each work session or hardware test.
 
+## 2026-12-17 - v0.3.1: card and icon fixes, mbedtls online, public releases
+
+### User feedback on v0.3.0 in Eden
+
+- The build works and the new hub shows. The user reported three issues:
+  - The selected card border has a cut on the left side near the icon.
+  - The Base Sandbox icon shows white corners.
+  - The online check does not work in Eden.
+- The user also asked for public releases of the NRO builds and the game tool.
+
+### Root causes and fixes
+
+- **Cut card border:** the rounded-rectangle triangle fan in `hub.cpp` looped `i < n - 1`, so it skipped the closing triangle between the last ring point and the first. The left vertical edge was missing on every rounded rectangle. The loop now wraps with `(i + 1) % n`.
+- **White icon corners:** `games/base_sandbox/activity.png` is an RGB image with white corner pixels. The client now applies an anti-aliased rounded-corner alpha mask to every pack icon after resize (`roundIconCorners`, radius 40 at 256x256). This fixes all packs without editing each PNG.
+- **Online check in Eden:** the log showed `online: index failed: index download: SSL connect error`. The Eden log showed DNS resolution and socket creation worked, then the Switch SSL service failed during the handshake (`~ISslConnection: do_not_close_socket was changed after setting socket`). libcurl's Switch build uses the Switch SSL service. The client now uses mbedtls directly in userland with libnx sockets (`HttpsClient` in `online.cpp`), with a 15 s read timeout, Content-Length checks, and no certificate verification (no CA store bundled). libcurl is no longer linked. The Makefile links `-lmbedtls -lmbedx509 -lmbedcrypto -lz -lm -lnx`.
+- Version bumped to 0.3.1 in the Makefile, footer, and User-Agent. Output: `dist/NX-spaces-v0.3.1.nro`.
+
+### Releases
+
+- Created public GitHub releases on `NX-spaces` for v0.1.0, v0.2.0, v0.2.1, v0.2.2, v0.3.0, and v0.3.1 with the NRO files and `base_sandbox.nxgame`. v0.3.1 also includes the `nxspaces` game tool binaries for Windows, Linux, and macOS.
+- Created a content release on `NX-spaces-content` with `base_sandbox.nxgame`, `sky_steps.nxgame`, and `index.json`.
+
+### Build status
+
+- Local Switch NRO build passes with mbedtls. Not yet tested in Eden after the mbedtls switch.
+- CI workflow unchanged; the devkitPro image includes `switch-mbedtls` with the other portlibs.
+
+### Next steps
+
+1. User test of v0.3.1 in Eden: card border, rounded icon corners, and the online check (Sky Steps should appear, then download and launch).
+2. If online still fails, read the new `online:` error line in `log.txt` (it now includes the mbedtls error code and text).
+
 ## 2026-12-17 - v0.3.0: new UI, search, and online content repo
 
 ### User feedback and request

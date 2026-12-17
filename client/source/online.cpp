@@ -7,84 +7,368 @@
 #include <cstring>
 #include <sys/stat.h>
 
-#include <curl/curl.h>
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/error.h>
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/ssl.h>
 
 #include "logger.hpp"
 
 namespace {
 
-// The public content repository. Keep these in sync with docs/CONTENT_REPO.md.
-constexpr const char* kRawBase = "https://raw.githubusercontent.com/Bizzerowasnotavailable/NX-spaces-content/main/";
-constexpr const char* kIndexUrl = "https://raw.githubusercontent.com/Bizzerowasnotavailable/NX-spaces-content/main/index.json";
+// The public content repository. Keep these in sync with docs/FORMAT.md.
+constexpr const char* kHost = "raw.githubusercontent.com";
+constexpr const char* kRepoPath = "/Bizzerowasnotavailable/NX-spaces-content/main/";
+constexpr const char* kIndexPath = "/Bizzerowasnotavailable/NX-spaces-content/main/index.json";
 constexpr size_t kMaxIndexBytes = 512 * 1024;
 constexpr uint64_t kMaxPackBytes = 32ull * 1024ull * 1024ull;
 constexpr int kMaxRemoteGames = 128;
+constexpr uint32_t kReadTimeoutMs = 15000;
 
-size_t writeToString(char* ptr, size_t size, size_t nmemb, void* userdata) {
-    size_t bytes = size * nmemb;
-    std::string* out = static_cast<std::string*>(userdata);
-    if (out->size() + bytes > kMaxIndexBytes) {
-        return 0;
+void mbedErrorText(int rc, char* out, size_t outSize) {
+    char detail[128];
+    mbedtls_strerror(rc, detail, sizeof(detail));
+    if (detail[0]) {
+        snprintf(out, outSize, "-0x%04x (%s)", static_cast<unsigned>(-rc), detail);
+    } else {
+        snprintf(out, outSize, "-0x%04x", static_cast<unsigned>(-rc));
     }
-    out->append(ptr, bytes);
-    return bytes;
 }
 
-struct FileSink {
-    FILE* file = nullptr;
-    uint64_t total = 0;
+// Small HTTPS GET client on top of mbedtls and libnx sockets.
+// It does not use the Switch SSL service, so it also works in Eden.
+class HttpsClient {
+public:
+    HttpsClient() = default;
+    ~HttpsClient() { close(); }
+    HttpsClient(const HttpsClient&) = delete;
+    HttpsClient& operator=(const HttpsClient&) = delete;
+
+    bool get(const char* host, const char* path, std::string* err) {
+        if (!open(host, err)) return false;
+
+        char req[512];
+        int n = snprintf(req, sizeof(req),
+                         "GET %s HTTP/1.1\r\n"
+                         "Host: %s\r\n"
+                         "User-Agent: NX-spaces/0.3.1\r\n"
+                         "Accept: */*\r\n"
+                         "Connection: close\r\n"
+                         "\r\n",
+                         path, host);
+        if (n <= 0 || n >= static_cast<int>(sizeof(req))) {
+            if (err) *err = "request is too long";
+            return false;
+        }
+        if (!writeAll(req, static_cast<size_t>(n), err)) return false;
+
+        std::string headerBuf;
+        headerBuf.reserve(2048);
+        char buf[2048];
+        size_t headerEnd = std::string::npos;
+        while (headerEnd == std::string::npos) {
+            int rc = mbedtls_ssl_read(&ssl_, reinterpret_cast<unsigned char*>(buf), sizeof(buf));
+            if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+            if (rc == 0 || rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+                if (err) *err = "connection closed before response headers";
+                return false;
+            }
+            if (rc < 0) {
+                char code[192];
+                mbedErrorText(rc, code, sizeof(code));
+                if (err) *err = std::string("TLS read failed: ") + code;
+                return false;
+            }
+            headerBuf.append(buf, static_cast<size_t>(rc));
+            headerEnd = headerBuf.find("\r\n\r\n");
+            if (headerEnd == std::string::npos && headerBuf.size() > 16384) {
+                if (err) *err = "response headers are too large";
+                return false;
+            }
+        }
+
+        std::string headers = headerBuf.substr(0, headerEnd);
+        leftover_ = headerBuf.substr(headerEnd + 4);
+        if (!parseHeaders(headers, err)) return false;
+        return true;
+    }
+
+    int status() const { return status_; }
+    long contentLength() const { return contentLength_; }
+
+    bool readBody(std::string* out, size_t maxBytes, std::string* err) {
+        out->clear();
+        if (contentLength_ > 0 && static_cast<uint64_t>(contentLength_) > maxBytes) {
+            if (err) *err = "response is too large";
+            return false;
+        }
+        if (!leftover_.empty()) {
+            if (leftover_.size() > maxBytes) {
+                if (err) *err = "response is too large";
+                return false;
+            }
+            out->append(leftover_);
+            leftover_.clear();
+        }
+        char buf[4096];
+        for (;;) {
+            if (contentLength_ >= 0 && static_cast<long>(out->size()) >= contentLength_) break;
+            int rc = mbedtls_ssl_read(&ssl_, reinterpret_cast<unsigned char*>(buf), sizeof(buf));
+            if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+            if (rc == 0 || rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) break;
+            if (rc < 0) {
+                char code[192];
+                mbedErrorText(rc, code, sizeof(code));
+                if (err) *err = std::string("TLS read failed: ") + code;
+                return false;
+            }
+            if (out->size() + static_cast<size_t>(rc) > maxBytes) {
+                if (err) *err = "response is too large";
+                return false;
+            }
+            out->append(buf, static_cast<size_t>(rc));
+        }
+        if (contentLength_ >= 0 && static_cast<long>(out->size()) < contentLength_) {
+            if (err) *err = "response ended early";
+            return false;
+        }
+        if (contentLength_ >= 0 && static_cast<long>(out->size()) > contentLength_) {
+            out->resize(static_cast<size_t>(contentLength_));
+        }
+        return true;
+    }
+
+    bool readBodyToFile(FILE* file, uint64_t maxBytes, uint64_t* written, std::string* err) {
+        *written = 0;
+        if (contentLength_ > 0 && static_cast<uint64_t>(contentLength_) > maxBytes) {
+            if (err) *err = "file is too large";
+            return false;
+        }
+        auto writeChunk = [&](const char* data, size_t len) -> bool {
+            if (*written + len > maxBytes) {
+                if (err) *err = "file is too large";
+                return false;
+            }
+            if (len == 0) return true;
+            if (fwrite(data, 1, len, file) != len) {
+                if (err) *err = "could not write file on SD card";
+                return false;
+            }
+            *written += len;
+            return true;
+        };
+        if (!leftover_.empty()) {
+            if (!writeChunk(leftover_.data(), leftover_.size())) return false;
+            leftover_.clear();
+        }
+        char buf[4096];
+        for (;;) {
+            if (contentLength_ >= 0 && *written >= static_cast<uint64_t>(contentLength_)) break;
+            int rc = mbedtls_ssl_read(&ssl_, reinterpret_cast<unsigned char*>(buf), sizeof(buf));
+            if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+            if (rc == 0 || rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) break;
+            if (rc < 0) {
+                char code[192];
+                mbedErrorText(rc, code, sizeof(code));
+                if (err) *err = std::string("TLS read failed: ") + code;
+                return false;
+            }
+            if (!writeChunk(buf, static_cast<size_t>(rc))) return false;
+        }
+        if (contentLength_ >= 0 && *written < static_cast<uint64_t>(contentLength_)) {
+            if (err) *err = "download ended early";
+            return false;
+        }
+        return true;
+    }
+
+    void close() {
+        if (sslInit_ && handshakeDone_) {
+            mbedtls_ssl_close_notify(&ssl_);
+        }
+        if (netInit_) {
+            mbedtls_net_free(&net_);
+            netInit_ = false;
+        }
+        if (sslInit_) {
+            mbedtls_ssl_free(&ssl_);
+            sslInit_ = false;
+        }
+        if (confInit_) {
+            mbedtls_ssl_config_free(&conf_);
+            confInit_ = false;
+        }
+        if (drbgInit_) {
+            mbedtls_ctr_drbg_free(&ctr_drbg_);
+            drbgInit_ = false;
+        }
+        if (entropyInit_) {
+            mbedtls_entropy_free(&entropy_);
+            entropyInit_ = false;
+        }
+        handshakeDone_ = false;
+        status_ = 0;
+        contentLength_ = -1;
+        leftover_.clear();
+    }
+
+private:
+    bool open(const char* host, std::string* err) {
+        mbedtls_net_init(&net_);
+        netInit_ = true;
+        mbedtls_ssl_init(&ssl_);
+        sslInit_ = true;
+        mbedtls_ssl_config_init(&conf_);
+        confInit_ = true;
+        mbedtls_ctr_drbg_init(&ctr_drbg_);
+        drbgInit_ = true;
+        mbedtls_entropy_init(&entropy_);
+        entropyInit_ = true;
+
+        const char* pers = "nxspaces";
+        int rc = mbedtls_ctr_drbg_seed(&ctr_drbg_, mbedtls_entropy_func, &entropy_,
+                                       reinterpret_cast<const unsigned char*>(pers), strlen(pers));
+        if (rc != 0) {
+            char code[192];
+            mbedErrorText(rc, code, sizeof(code));
+            if (err) *err = std::string("random setup failed: ") + code;
+            return false;
+        }
+
+        rc = mbedtls_ssl_config_defaults(&conf_, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                         MBEDTLS_SSL_PRESET_DEFAULT);
+        if (rc != 0) {
+            char code[192];
+            mbedErrorText(rc, code, sizeof(code));
+            if (err) *err = std::string("TLS config failed: ") + code;
+            return false;
+        }
+        // No CA store is bundled, so HTTPS is encrypted but not verified.
+        mbedtls_ssl_conf_authmode(&conf_, MBEDTLS_SSL_VERIFY_NONE);
+        mbedtls_ssl_conf_rng(&conf_, mbedtls_ctr_drbg_random, &ctr_drbg_);
+        mbedtls_ssl_conf_read_timeout(&conf_, kReadTimeoutMs);
+
+        rc = mbedtls_ssl_setup(&ssl_, &conf_);
+        if (rc != 0) {
+            char code[192];
+            mbedErrorText(rc, code, sizeof(code));
+            if (err) *err = std::string("TLS setup failed: ") + code;
+            return false;
+        }
+        rc = mbedtls_ssl_set_hostname(&ssl_, host);
+        if (rc != 0) {
+            char code[192];
+            mbedErrorText(rc, code, sizeof(code));
+            if (err) *err = std::string("TLS hostname failed: ") + code;
+            return false;
+        }
+
+        rc = mbedtls_net_connect(&net_, host, "443", MBEDTLS_NET_PROTO_TCP);
+        if (rc != 0) {
+            char code[192];
+            mbedErrorText(rc, code, sizeof(code));
+            if (err) *err = std::string("connect failed: ") + code;
+            return false;
+        }
+
+        mbedtls_ssl_set_bio(&ssl_, &net_, mbedtls_net_send, mbedtls_net_recv, mbedtls_net_recv_timeout);
+        for (;;) {
+            rc = mbedtls_ssl_handshake(&ssl_);
+            if (rc == 0) break;
+            if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+            char code[192];
+            mbedErrorText(rc, code, sizeof(code));
+            if (err) *err = std::string("TLS handshake failed: ") + code;
+            return false;
+        }
+        handshakeDone_ = true;
+        return true;
+    }
+
+    bool writeAll(const char* data, size_t len, std::string* err) {
+        size_t sent = 0;
+        while (sent < len) {
+            int rc = mbedtls_ssl_write(&ssl_, reinterpret_cast<const unsigned char*>(data + sent), len - sent);
+            if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+            if (rc <= 0) {
+                char code[192];
+                mbedErrorText(rc, code, sizeof(code));
+                if (err) *err = std::string("TLS write failed: ") + code;
+                return false;
+            }
+            sent += static_cast<size_t>(rc);
+        }
+        return true;
+    }
+
+    bool parseHeaders(const std::string& headers, std::string* err) {
+        status_ = 0;
+        contentLength_ = -1;
+        size_t pos = 0;
+        bool first = true;
+        while (pos <= headers.size()) {
+            size_t end = headers.find("\r\n", pos);
+            if (end == std::string::npos) end = headers.size();
+            std::string line = headers.substr(pos, end - pos);
+            if (first) {
+                first = false;
+                if (line.compare(0, 5, "HTTP/") != 0) {
+                    if (err) *err = "bad HTTP response";
+                    return false;
+                }
+                size_t sp = line.find(' ');
+                if (sp == std::string::npos) {
+                    if (err) *err = "bad HTTP status line";
+                    return false;
+                }
+                status_ = atoi(line.c_str() + sp + 1);
+            } else if (!line.empty()) {
+                size_t colon = line.find(':');
+                if (colon != std::string::npos) {
+                    std::string name = line.substr(0, colon);
+                    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    std::string value = line.substr(colon + 1);
+                    size_t a = 0;
+                    while (a < value.size() && (value[a] == ' ' || value[a] == '\t')) ++a;
+                    value = value.substr(a);
+                    if (name == "content-length") {
+                        contentLength_ = strtol(value.c_str(), nullptr, 10);
+                    } else if (name == "transfer-encoding") {
+                        std::string lower = value;
+                        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (lower.find("chunked") != std::string::npos) {
+                            if (err) *err = "chunked HTTP responses are not supported";
+                            return false;
+                        }
+                    }
+                }
+            }
+            if (end == headers.size()) break;
+            pos = end + 2;
+        }
+        if (status_ == 0) {
+            if (err) *err = "missing HTTP status";
+            return false;
+        }
+        return true;
+    }
+
+    mbedtls_net_context net_{};
+    mbedtls_ssl_context ssl_{};
+    mbedtls_ssl_config conf_{};
+    mbedtls_ctr_drbg_context ctr_drbg_{};
+    mbedtls_entropy_context entropy_{};
+    bool netInit_ = false;
+    bool sslInit_ = false;
+    bool confInit_ = false;
+    bool drbgInit_ = false;
+    bool entropyInit_ = false;
+    bool handshakeDone_ = false;
+    int status_ = 0;
+    long contentLength_ = -1;
+    std::string leftover_;
 };
-
-size_t writeToFile(char* ptr, size_t size, size_t nmemb, void* userdata) {
-    FileSink* sink = static_cast<FileSink*>(userdata);
-    size_t bytes = size * nmemb;
-    if (sink->total + bytes > kMaxPackBytes) {
-        return 0;
-    }
-    size_t written = fwrite(ptr, 1, bytes, sink->file);
-    sink->total += written;
-    return written;
-}
-
-CURL* makeCurl(const char* url, char* errBuf, size_t errBufSize) {
-    CURL* curl = curl_easy_init();
-    if (!curl) return nullptr;
-    curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 4L);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
-    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "NX-spaces/0.3.0");
-    // No CA bundle is bundled in the NRO, so HTTPS is encrypted but not verified.
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-    if (errBuf && errBufSize > 0) {
-        curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errBuf);
-        errBuf[0] = '\0';
-    }
-    return curl;
-}
-
-bool finishCurl(CURL* curl, CURLcode code, char* errBuf, const char* what, std::string* err) {
-    long httpCode = 0;
-    if (code == CURLE_OK) {
-        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-    }
-    curl_easy_cleanup(curl);
-    if (code != CURLE_OK) {
-        const char* detail = errBuf && errBuf[0] ? errBuf : curl_easy_strerror(code);
-        if (err) *err = std::string(what) + ": " + detail;
-        return false;
-    }
-    if (httpCode != 200) {
-        char msg[64];
-        snprintf(msg, sizeof(msg), "HTTP %ld", httpCode);
-        if (err) *err = std::string(what) + ": " + msg;
-        return false;
-    }
-    return true;
-}
 
 // ---------------------------------------------------------------------------
 // Minimal JSON reader for the flat index.json schema.
@@ -370,7 +654,6 @@ bool OnlineCatalog::start() {
         mutexInit(&mutex_);
         mutexReady_ = true;
     }
-    curl_global_init(CURL_GLOBAL_DEFAULT);
     stop_ = false;
     Result rc = threadCreate(&thread_, &OnlineCatalog::threadProc, this, nullptr, 512 * 1024, 0x2C, -2);
     if (R_FAILED(rc)) {
@@ -384,7 +667,7 @@ bool OnlineCatalog::start() {
         return false;
     }
     threadStarted_ = true;
-    LOG_INFO("online: worker started, index %s", kIndexUrl);
+    LOG_INFO("online: worker started, index https://%s%s", kHost, kIndexPath);
     return true;
 }
 
@@ -396,7 +679,6 @@ void OnlineCatalog::shutdown() {
     threadWaitForExit(&thread_);
     threadClose(&thread_);
     threadStarted_ = false;
-    curl_global_cleanup();
 }
 
 void OnlineCatalog::refreshIndex() {
@@ -483,18 +765,18 @@ void OnlineCatalog::doRefresh() {
     LOG_INFO("online: fetching index");
     std::string body;
     std::string err;
-    CURL* curl = makeCurl(kIndexUrl, nullptr, 0);
     bool ok = false;
-    char errBuf[CURL_ERROR_SIZE];
-    errBuf[0] = '\0';
-    if (!curl) {
-        err = "curl init failed";
-    } else {
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &writeToString);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-        curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errBuf);
-        CURLcode code = curl_easy_perform(curl);
-        ok = finishCurl(curl, code, errBuf, "index download", &err);
+    {
+        HttpsClient client;
+        if (!client.get(kHost, kIndexPath, &err)) {
+            ok = false;
+        } else if (client.status() != 200) {
+            char msg[64];
+            snprintf(msg, sizeof(msg), "HTTP %d", client.status());
+            err = msg;
+        } else {
+            ok = client.readBody(&body, kMaxIndexBytes, &err);
+        }
     }
 
     std::vector<RemoteGame> games;
@@ -522,8 +804,6 @@ void OnlineCatalog::doDownload(const RemoteGame& game) {
     bool ok = false;
     std::string finalPath;
     std::string tmpPath;
-    char errBuf[CURL_ERROR_SIZE];
-    errBuf[0] = '\0';
 
     if (!validId(game.id) || !validPackPath(game.file)) {
         err = "bad game entry in index";
@@ -531,28 +811,28 @@ void OnlineCatalog::doDownload(const RemoteGame& game) {
         mkdir(NXSPACES_GAMES_DIR, 0777);
         finalPath = std::string(NXSPACES_GAMES_DIR) + "/" + game.id + ".nxgame";
         tmpPath = finalPath + ".part";
-        std::string url = std::string(kRawBase) + game.file;
-        LOG_INFO("online: downloading %s", url.c_str());
-        FILE* file = fopen(tmpPath.c_str(), "wb");
-        if (!file) {
-            err = "could not open file on SD card";
+        std::string path = std::string(kRepoPath) + game.file;
+        LOG_INFO("online: downloading https://%s%s", kHost, path.c_str());
+
+        HttpsClient client;
+        if (!client.get(kHost, path.c_str(), &err)) {
+            ok = false;
+        } else if (client.status() != 200) {
+            char msg[64];
+            snprintf(msg, sizeof(msg), "HTTP %d", client.status());
+            err = msg;
+        } else if (client.contentLength() > 0 && static_cast<uint64_t>(client.contentLength()) > kMaxPackBytes) {
+            err = "file is too large";
         } else {
-            CURL* curl = makeCurl(url.c_str(), nullptr, 0);
-            if (!curl) {
-                fclose(file);
-                err = "curl init failed";
+            FILE* file = fopen(tmpPath.c_str(), "wb");
+            if (!file) {
+                err = "could not open file on SD card";
             } else {
-                FileSink sink;
-                sink.file = file;
-                curl_easy_setopt(curl, CURLOPT_TIMEOUT, 120L);
-                curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &writeToFile);
-                curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
-                curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errBuf);
-                CURLcode code = curl_easy_perform(curl);
-                ok = finishCurl(curl, code, errBuf, "pack download", &err);
+                uint64_t written = 0;
+                ok = client.readBodyToFile(file, kMaxPackBytes, &written, &err);
                 fflush(file);
                 fclose(file);
-                if (ok && sink.total == 0) {
+                if (ok && written == 0) {
                     ok = false;
                     err = "downloaded file is empty";
                 }

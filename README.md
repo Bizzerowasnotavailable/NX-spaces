@@ -5,6 +5,7 @@ NX-spaces is a single-player content hub for Nintendo Switch homebrew. Users bro
 A game pack is a `.nxgame` ZIP with a map, a square PNG icon, sandboxed Lua logic, and optional `pack.ini` metadata. The first content tab is **Games**. **Maps** and **Add-ons** tabs are reserved for later.
 
 - Client repository: <https://github.com/Bizzerowasnotavailable/NX-spaces>
+- Releases (NRO and game tool): <https://github.com/Bizzerowasnotavailable/NX-spaces/releases>
 - Community content repository: <https://github.com/Bizzerowasnotavailable/NX-spaces-content>
 - Guide: [Create and submit a game](docs/CREATE_A_GAME.md)
 - Pack, map, and Lua reference: [docs/FORMAT.md](docs/FORMAT.md)
@@ -12,13 +13,13 @@ A game pack is a `.nxgame` ZIP with a map, a square PNG icon, sandboxed Lua logi
 
 ## Try the playtest build
 
-The current build is `dist/NX-spaces-v0.3.0.nro`. The v0.2.2 hub build was tested in Eden and works there. The v0.3.0 build adds the new UI, search, and online catalog; it is not yet tested in Eden or on Switch hardware.
+The current build is `dist/NX-spaces-v0.3.1.nro`. The v0.3.0 hub build was tested in Eden: the new UI and search work there. Its online check failed in Eden because Eden's SSL service rejects the TLS handshake. v0.3.1 uses mbedtls directly, fixes the cut card border, and masks icon corners. It is not yet tested in Eden or on Switch hardware.
 
 The v0.1.0 level was tested on a real Switch and ran fine.
 
 ### Install on a Switch
 
-1. Put `NX-spaces-v0.3.0.nro` on the SD card as `sdmc:/switch/NX-spaces.nro`.
+1. Put `NX-spaces-v0.3.1.nro` on the SD card as `sdmc:/switch/NX-spaces.nro`.
 2. On the Switch, hold **R** while launching any installed game or app. Keep holding **R** until the homebrew menu opens. This is title override mode and gives the app enough memory for deko3d.
 3. Launch **NX-spaces** from the homebrew menu.
 4. The app opens on the Content Hub. Logs go to `sdmc:/switch/NX-spaces/log.txt` and stdout (visible with `nxlink`).
@@ -97,12 +98,12 @@ JOURNEY.MD            Progress, decisions, next steps
 
 ## Build the Switch client
 
-Requirements: devkitPro with devkitA64, libnx, switch-tools, and the Switch portlibs: zlib, minizip, libpng, and curl (`switch-curl`). GNU make is required.
+Requirements: devkitPro with devkitA64, libnx, switch-tools, and the Switch portlibs: zlib, minizip, libpng, and mbedtls (`switch-mbedtls`). GNU make is required.
 
-Install the curl portlib with the devkitPro package manager if it is missing:
+Install the mbedtls portlib with the devkitPro package manager if it is missing (on Linux and macOS the command is `dkp-pacman`):
 
 ```sh
-pacman -S --noconfirm --needed switch-curl
+pacman -S --noconfirm --needed switch-mbedtls
 ```
 
 Linux and macOS:
@@ -160,7 +161,7 @@ See [docs/FORMAT.md](docs/FORMAT.md) for the full format reference.
 ## UI design
 
 - **Font:** Poppins (SIL Open Font License 1.1) in Medium and SemiBold. The atlas has four proportional sizes: Small 16, Body 20, Label 25, and Title 36. Each glyph has its own position and advance, so the hub uses smooth proportional text instead of fixed-width blocks.
-- **Layout:** dark navy background, rounded cards and pills drawn as triangle fans from one white texture patch, warm coral accent, muted teal for online and status text. Cards show an icon tile, source tag, title, author, version, and two-line description. The footer shows details for the selected game.
+- **Layout:** dark navy background, rounded cards and pills drawn as triangle fans from one white texture patch, warm coral accent, muted teal for online and status text. Cards show an icon tile, source tag, title, author, version, and two-line description. The footer shows details for the selected game. Pack icon corners are rounded in the client with an alpha mask, so square PNGs do not show white corners.
 - **Layers:** background shapes, pack icons, then text and overlays. Search opens an on-screen keyboard overlay in the front layer. No new shader work was needed for the rounded shapes.
 
 ## Performance and threading
@@ -168,14 +169,14 @@ See [docs/FORMAT.md](docs/FORMAT.md) for the full format reference.
 - **deko3d** renderer at 1280x720, double-buffered swapchain, one depth buffer, no MSAA.
 - **Two draw paths:** a 3D world shader for games, and a 2D UI shader pair for the hub. The hub uses one dynamic vertex buffer, the font atlas, and one texture per installed pack icon (decoded with libpng and resized to 256x256).
 - **Simulation thread:** fixed 120 Hz physics, collision, triggers, and Lua callbacks. It publishes a snapshot under a mutex. Rendering copies the snapshot and never runs Lua or physics.
-- **Online worker thread:** index download, JSON parsing, and pack downloads run on a separate thread with its own mutex-protected status. The main thread polls it once per frame.
+- **Online worker thread:** index download, JSON parsing, and pack downloads run on a separate thread with its own mutex-protected status. TLS runs in userland with mbedtls, so it does not use the Switch SSL service. The main thread polls it once per frame.
 - One shared unit cube mesh and one shader pair draw all boxes. Each draw gets its own 256-byte uniform slice, so no per-frame buffer uploads are needed.
 - The client uses **stock Switch clocks**. It does not call `clkrst` or change performance modes.
 - Rendering waits for the previous frame in flight and presents with vsync, which limits the loop to the display refresh rate.
 
 ## Current limits
 
-- The v0.3.0 build is not yet tested in Eden or on real Switch hardware. v0.2.2 was tested in Eden and works there; v0.1.0 ran fine on Switch hardware.
+- The v0.3.1 build is not yet tested in Eden or on real Switch hardware. v0.3.0 was tested in Eden: the hub and search work, but the online check failed there. v0.2.2 was tested in Eden and works there; v0.1.0 ran fine on Switch hardware.
 - Only the **Games** tab works. **Maps** and **Add-ons** are shown as "coming later". The content repo reserves `maps/` for later.
 - Online downloads use HTTPS without certificate verification, because no CA store is bundled. There is no separate signature check.
 - Search uses an on-screen keyboard with A-Z, 0-9, and space. There is no system keyboard integration.

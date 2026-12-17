@@ -151,9 +151,11 @@ struct Canvas {
         const float u = ui_font::kWhiteU0;
         const float v = ui_font::kWhiteV0;
         UiVertex center{toClipX(x + w * 0.5f), toClipY(y + h * 0.5f), u, v, c.r, c.g, c.b, c.a};
-        for (int i = 0; i < n - 1; ++i) {
-            UiVertex a{toClipX(ring[i].x), toClipY(ring[i].y), u, v, c.r, c.g, c.b, c.a};
-            UiVertex b{toClipX(ring[i + 1].x), toClipY(ring[i + 1].y), u, v, c.r, c.g, c.b, c.a};
+        for (int i = 0; i < n; ++i) {
+            const Pt& p0 = ring[i];
+            const Pt& p1 = ring[(i + 1) % n];
+            UiVertex a{toClipX(p0.x), toClipY(p0.y), u, v, c.r, c.g, c.b, c.a};
+            UiVertex b{toClipX(p1.x), toClipY(p1.y), u, v, c.r, c.g, c.b, c.a};
             out->push_back(center);
             out->push_back(a);
             out->push_back(b);
@@ -687,7 +689,7 @@ void drawFooter(Canvas& c, const std::vector<HubItem>& items, int selected, cons
         c.text(48, 644, "This tab is reserved for future content types.", ui_font::kBody, kTextDim);
         c.text(48, 692, "ZL / ZR  Tab     B  Back to Games     +  Exit", ui_font::kSmall, kTextFaint);
     }
-    textRight(c, kScreenW - 48.0f, 692, "v0.3.0", ui_font::kSmall, kTextFaint);
+    textRight(c, kScreenW - 48.0f, 692, "v0.3.1", ui_font::kSmall, kTextFaint);
 }
 
 void drawSearchOverlay(Canvas& c, const std::string& query, int kbRow, int kbCol) {

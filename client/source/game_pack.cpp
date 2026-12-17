@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -99,6 +100,32 @@ std::string prettyName(const std::string& name) {
     return trim(out);
 }
 
+// Round the icon corners with alpha so square PNGs do not show white corners
+// on the rounded hub cards. Radius is in pixels of the 256x256 icon.
+void roundIconCorners(std::vector<uint8_t>* rgba, uint32_t size, float radius) {
+    if (!rgba || rgba->size() < static_cast<size_t>(size) * size * 4) return;
+    for (uint32_t y = 0; y < size; ++y) {
+        for (uint32_t x = 0; x < size; ++x) {
+            float px = static_cast<float>(x) + 0.5f;
+            float py = static_cast<float>(y) + 0.5f;
+            float cx = px;
+            if (cx < radius) cx = radius;
+            if (cx > static_cast<float>(size) - radius) cx = static_cast<float>(size) - radius;
+            float cy = py;
+            if (cy < radius) cy = radius;
+            if (cy > static_cast<float>(size) - radius) cy = static_cast<float>(size) - radius;
+            float dx = px - cx;
+            float dy = py - cy;
+            float dist = sqrtf(dx * dx + dy * dy);
+            float coverage = radius + 0.5f - dist;
+            if (coverage >= 1.0f) continue;
+            if (coverage < 0.0f) coverage = 0.0f;
+            size_t idx = (static_cast<size_t>(y) * size + x) * 4;
+            (*rgba)[idx + 3] = static_cast<uint8_t>(static_cast<float>((*rgba)[idx + 3]) * coverage + 0.5f);
+        }
+    }
+}
+
 void parsePackIni(const std::vector<uint8_t>& data, GamePack* pack) {
     std::string text(reinterpret_cast<const char*>(data.data()), data.size());
     size_t pos = 0;
@@ -185,6 +212,7 @@ bool loadGamePack(const char* zipPath, GamePack* out, std::string* err) {
     } else {
         resizeRgba(decoded, iconW, iconH, &pack.iconRgba, kPackIconSize, kPackIconSize);
     }
+    roundIconCorners(&pack.iconRgba, kPackIconSize, 40.0f);
 
     pack.mapText.assign(reinterpret_cast<const char*>(map.data()), map.size());
     pack.luaText.assign(reinterpret_cast<const char*>(lua.data()), lua.size());
