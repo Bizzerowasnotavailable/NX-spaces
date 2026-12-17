@@ -10,6 +10,7 @@
 #include "catalog.hpp"
 #include "hub.hpp"
 #include "logger.hpp"
+#include "online.hpp"
 #include "renderer.hpp"
 #include "simulation.hpp"
 #include "ui_font.hpp"
@@ -58,7 +59,7 @@ int main(int argc, char* argv[]) {
     catalog.scan();
 
     Renderer renderer;
-    Vec3 hubClear{0.043f, 0.059f, 0.094f};
+    Vec3 hubClear{0.054f, 0.071f, 0.110f};
     if (!renderer.init(hubClear)) {
         LOG_ERROR("renderer failed to start");
         romfsExit();
@@ -67,18 +68,36 @@ int main(int argc, char* argv[]) {
     }
 
     // Upload pack icons into UI texture slots 1..N.
-    std::vector<TextureUpload> icons;
-    icons.reserve(catalog.entries.size());
-    for (const CatalogEntry& entry : catalog.entries) {
-        TextureUpload up;
-        up.rgba = entry.pack.iconRgba.data();
-        up.width = kPackIconSize;
-        up.height = kPackIconSize;
-        icons.push_back(up);
+    auto uploadHubIcons = [&]() {
+        std::vector<TextureUpload> icons;
+        icons.reserve(catalog.entries.size());
+        for (const CatalogEntry& entry : catalog.entries) {
+            TextureUpload up;
+            up.rgba = entry.pack.iconRgba.data();
+            up.width = kPackIconSize;
+            up.height = kPackIconSize;
+            icons.push_back(up);
+        }
+        if (!renderer.setHubIcons(icons)) {
+            LOG_WARN("hub icons failed to upload; hub will show empty icon boxes");
+        }
+    };
+    uploadHubIcons();
+
+    // Online catalog: checks the public content repo on the worker thread.
+    bool socketOk = R_SUCCEEDED(socketInitializeDefault());
+    if (!socketOk) {
+        LOG_WARN("online: socketInitializeDefault failed; online features are off");
     }
-    if (!renderer.setHubIcons(icons)) {
-        LOG_WARN("hub icons failed to upload; hub will show empty icon boxes");
+    OnlineCatalog online;
+    if (socketOk) {
+        if (!online.start()) {
+            LOG_WARN("online: worker did not start; online features are off");
+        } else {
+            online.refreshIndex();
+        }
     }
+    OnlineCatalog::Status onlineStatus;
 
     Hub hub;
     hub.reset(catalog);
@@ -92,7 +111,7 @@ int main(int argc, char* argv[]) {
     Mode mode = Mode::Hub;
     bool running = true;
 
-    LOG_INFO("hub controls: D-pad/stick select, A launch, L/R page, ZL/ZR tab, + exit");
+    LOG_INFO("hub controls: D-pad/stick select, A launch/download, Y search, X check online, L/R page, ZL/ZR tab, + exit");
     LOG_INFO("game controls: L-stick move, R-stick look, B jump, ZR sprint, A interact, X respawn, Minus hub, Plus exit");
 
     uint32_t frameCount = 0;
@@ -105,10 +124,36 @@ int main(int argc, char* argv[]) {
         u64 down = padGetButtonsDown(&pad);
 
         if (mode == Mode::Hub) {
-            HubAction action = hub.update(pad, catalog);
+            online.poll(&onlineStatus);
+            if (onlineStatus.downloadDone) {
+                if (onlineStatus.downloadOk) {
+                    LOG_INFO("hub: pack download finished, rescanning library");
+                    catalog.scan();
+                    uploadHubIcons();
+                    hub.reset(catalog);
+                    hub.focusPack(onlineStatus.downloadId, catalog, onlineStatus);
+                } else {
+                    LOG_ERROR("hub: pack download failed: %s", onlineStatus.downloadMessage.c_str());
+                }
+            }
+
+            HubAction action = hub.update(pad, catalog, onlineStatus);
             if (action.quit) {
                 LOG_INFO("exit button pressed on hub");
                 break;
+            }
+            if (action.refreshOnline) {
+                online.refreshIndex();
+            }
+            if (action.download) {
+                if (action.remoteIndex < 0 || action.remoteIndex >= static_cast<int>(onlineStatus.games.size())) {
+                    LOG_ERROR("hub: bad remote index %d", action.remoteIndex);
+                } else if (onlineStatus.downloading) {
+                    LOG_INFO("hub: download already running");
+                } else {
+                    online.download(onlineStatus.games[action.remoteIndex]);
+                }
+                continue;
             }
             if (action.launch) {
                 if (action.packIndex < 0 || action.packIndex >= static_cast<int>(catalog.entries.size())) {
@@ -141,7 +186,7 @@ int main(int argc, char* argv[]) {
             }
 
             UiFrame frame;
-            hub.buildFrame(catalog, &frame);
+            hub.buildFrame(catalog, onlineStatus, &frame);
             renderer.renderHub(frame, hubClear);
             if (!loggedHubFrame) {
                 LOG_INFO("hub: first frame presented");
@@ -215,6 +260,10 @@ int main(int argc, char* argv[]) {
     }
 
     LOG_INFO("shutting down");
+    online.shutdown();
+    if (socketOk) {
+        socketExit();
+    }
     if (sim) {
         sim->stop();
         delete sim;

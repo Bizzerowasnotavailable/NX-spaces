@@ -1,5 +1,5 @@
 # NX-spaces Switch client
-# Build with devkitPro (devkitA64 + libnx + portlibs minizip/libpng/zlib):
+# Build with devkitPro (devkitA64 + libnx + portlibs curl/minizip/libpng/zlib):
 #   make -C client
 # Output: client/NX-spaces.nro
 
@@ -23,7 +23,7 @@ OUT_SHADERS := shaders
 
 APP_TITLE   := NX-spaces
 APP_AUTHOR  := NX-spaces contributors
-APP_VERSION := 0.2.2
+APP_VERSION := 0.3.0
 
 ARCH    := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 
@@ -35,7 +35,7 @@ CXXFLAGS := $(CFLAGS) -std=gnu++17 -fno-exceptions -fno-rtti
 ASFLAGS := -g $(ARCH)
 LDFLAGS  = -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS    := -ldeko3d -lnx -lminizip -lpng -lz -lm
+LIBS    := -ldeko3d -lcurl -lminizip -lpng -lz -lm -lnx
 
 LIBDIRS := $(PORTLIBS) $(LIBNX)
 

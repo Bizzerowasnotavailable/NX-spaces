@@ -18,7 +18,7 @@ struct CatalogEntry {
 // The installed content library shown on the hub.
 // Scans the bundled ROMFS pack plus sdmc:/switch/NX-spaces/games/*.nxgame.
 struct Catalog {
-    static constexpr int kMaxEntries = 31;
+    static constexpr int kMaxEntries = 64;
 
     std::vector<CatalogEntry> entries;
     int failed = 0;

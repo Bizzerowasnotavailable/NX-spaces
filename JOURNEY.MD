@@ -2,6 +2,53 @@
 
 This file records decisions, progress, test notes, and next steps for NX-spaces. Update it after each work session or hardware test.
 
+## 2026-12-17 - v0.3.0: new UI, search, and online content repo
+
+### User feedback and request
+
+- User tested v0.2.2 in Eden and reported it works. The hub, font atlas, and icons now render in Eden.
+- Next request: de-clutter the UI, make it prettier, stop using block fonts, add a game creation and submission guide, make a GitHub repository for user content with pull requests for games and maps, make the client check that repo for new games, and add search.
+
+### UI
+
+- Replaced Share Tech Mono (fixed cells) with Poppins Medium and SemiBold. `tools/gen_font_atlas.py` now builds a proportional 1024x448 atlas with four sizes: Small 16, Body 20, Label 25, Title 36. Every glyph has its own x/y offset, width, height, and advance.
+- New hub drawing code: rounded rectangles built as triangle fans from the white patch, rounded pills, dark navy palette, coral accent, teal for online and status text. The header has the logo, Search pill, Check online pill, and a status line. Cards show a rounded icon tile or initial tile for online games, a source tag, title, author, version, and two-line description. The footer shows the selected game and one compact hint line.
+- Search overlay: a scrim and a rounded panel with a search field and on-screen keyboard (A-Z, 0-9, Space, Delete, Done). D-pad moves, A types, B deletes, X clears, Y closes. Search filters installed and online games by title, author, description, and ID.
+- Raised limits to 64 installed packs and 65 UI textures.
+
+### Online catalog
+
+- New `online` module on a worker thread with libcurl: fetches `index.json` from the content repository on startup and on X, parses it with a small JSON reader, shows online-only games with an Online tag, and downloads a selected pack with A to `sdmc:/switch/NX-spaces/games/<id>.nxgame` (`.part` file, then rename). The main thread rescans the catalog, re-uploads icons, and selects the new pack.
+- The Makefile links `switch-curl`; link order is `-ldeko3d -lcurl -lminizip -lpng -lz -lm -lnx` so libnx resolves socket symbols used by libcurl. `socketInitializeDefault()` starts the network and `socketExit()` closes it on exit.
+- HTTPS is encrypted but certificates are not verified, because the NRO has no CA store.
+- Logs: `online:` lines for index refresh, JSON errors, download start/finish, and failures.
+
+### Content repository
+
+- Created public repo: <https://github.com/Bizzerowasnotavailable/NX-spaces-content>.
+- Layout: `games/<id>/` with source files, `packs/<id>.nxgame` with the built pack, `index.json` for the client, `maps/` reserved for later, `scripts/update_index.py` (builds or checks `index.json`), `scripts/check_packs.py` (checks square PNG and byte-for-byte pack/source match), `CONTRIBUTING.md`, `.github/pull_request_template.md`, and `.github/workflows/validate.yml`.
+- Validation workflow on every pull request and push: checks out the NX-spaces pack tool, runs `nxspaces validate games/<id>`, runs `scripts/check_packs.py`, and runs `scripts/update_index.py --check`.
+- Seeded with Base Sandbox and a new small sample game, Sky Steps (`sky_steps`, 13 boxes, 1 trigger, about 7.5 KB), so the online list shows one game that is not installed. `index.json` and `packs/` were fetched from `raw.githubusercontent.com` and returned HTTP 200 with the expected sizes.
+- Workflow files could not be pushed with git because the PAT lacks the workflow scope. They were added with the GitHub integration tool instead.
+
+### Docs
+
+- New [docs/CREATE_A_GAME.md](docs/CREATE_A_GAME.md): tools, group files, map, Lua, icon, validate/pack, test in Eden or Switch, and submit a pull request to the content repo.
+- README updated for v0.3.0, new controls, online catalog and search, build dependency `switch-curl`, and Poppins license. FORMAT.md updated with the 64-pack limit, normal-case metadata display, and the `index.json` format.
+- Version bumped to 0.3.0 in the Makefile and footer.
+
+### Build status
+
+- Local Switch NRO build passes with the new UI, font atlas, and `-lcurl`/`-lnx` order. Output: `dist/NX-spaces-v0.3.0.nro`.
+- Content repo checks pass locally: `nxspaces validate`, `scripts/check_packs.py`, `scripts/update_index.py --check`.
+- **v0.3.0 is not yet tested in Eden or on Switch hardware.**
+
+### Next steps
+
+1. User test of v0.3.0 in Eden: hub layout, proportional text, search keyboard, X online check, online Sky Steps card, A download, launch, and Minus return.
+2. If online fails in Eden, read `log.txt` for `online:` lines and the curl error text.
+3. Later: Maps and Add-ons tabs, TLS certificate verification, PC editor, content repo automation.
+
 ## 2026-12-17 - v0.2.2: fix font atlas rejection (Eden startup exit)
 
 ### Root cause found in the Eden log
@@ -17,7 +64,7 @@ This file records decisions, progress, test notes, and next steps for NX-spaces.
 
 - `decodePng` now decodes any PNG size up to 2048x2048. The square check moved to `loadGamePack`, which applies it only to `activity.png`.
 - Version bumped to 0.2.2. Output: `dist/NX-spaces-v0.2.2.nro`.
-- Build passes locally. Not yet run in Eden after this fix.
+- Build passes locally. Later tested in Eden by the user: it works.
 
 ## 2026-12-17 - v0.2.1: UI render crash fix for Eden
 

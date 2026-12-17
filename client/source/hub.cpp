@@ -16,22 +16,26 @@ struct Color {
     float r, g, b, a;
 };
 
-constexpr Color kBgPanel{0.075f, 0.105f, 0.165f, 0.96f};
-constexpr Color kHeader{0.043f, 0.063f, 0.105f, 1.0f};
-constexpr Color kCard{0.086f, 0.122f, 0.192f, 1.0f};
-constexpr Color kCardSelected{0.125f, 0.180f, 0.275f, 1.0f};
-constexpr Color kBorder{0.176f, 0.235f, 0.337f, 1.0f};
-constexpr Color kBorderSoft{0.137f, 0.192f, 0.286f, 1.0f};
-constexpr Color kAccent{1.0f, 0.541f, 0.239f, 1.0f};
-constexpr Color kAccentSoft{0.941f, 0.435f, 0.157f, 1.0f};
-constexpr Color kTeal{0.224f, 0.839f, 0.769f, 1.0f};
-constexpr Color kWhite{0.95f, 0.97f, 1.0f, 1.0f};
-constexpr Color kTextDim{0.62f, 0.69f, 0.80f, 1.0f};
-constexpr Color kTextFaint{0.42f, 0.49f, 0.61f, 1.0f};
-constexpr Color kDarkText{0.043f, 0.055f, 0.082f, 1.0f};
-constexpr Color kIconBg{0.055f, 0.078f, 0.125f, 1.0f};
-constexpr Color kBadgeSd{0.10f, 0.25f, 0.24f, 1.0f};
-constexpr Color kBadgeBuiltin{0.13f, 0.17f, 0.27f, 1.0f};
+// Dark, soft palette with one warm accent.
+constexpr Color kBg{0.054f, 0.071f, 0.110f, 1.0f};
+constexpr Color kFooter{0.062f, 0.081f, 0.124f, 1.0f};
+constexpr Color kSurface{0.082f, 0.106f, 0.157f, 1.0f};
+constexpr Color kSurfaceSelected{0.110f, 0.143f, 0.210f, 1.0f};
+constexpr Color kSurfaceHigh{0.125f, 0.165f, 0.243f, 1.0f};
+constexpr Color kKeyBg{0.155f, 0.200f, 0.286f, 1.0f};
+constexpr Color kLine{0.125f, 0.163f, 0.235f, 1.0f};
+constexpr Color kIconTile{0.066f, 0.088f, 0.136f, 1.0f};
+constexpr Color kAccent{1.0f, 0.557f, 0.306f, 1.0f};
+constexpr Color kAccentSoft{0.36f, 0.21f, 0.14f, 1.0f};
+constexpr Color kTeal{0.341f, 0.855f, 0.776f, 1.0f};
+constexpr Color kBlue{0.471f, 0.678f, 0.980f, 1.0f};
+constexpr Color kPurple{0.635f, 0.553f, 0.965f, 1.0f};
+constexpr Color kPink{0.937f, 0.518f, 0.722f, 1.0f};
+constexpr Color kWhite{0.941f, 0.961f, 0.988f, 1.0f};
+constexpr Color kTextDim{0.616f, 0.678f, 0.792f, 1.0f};
+constexpr Color kTextFaint{0.416f, 0.482f, 0.604f, 1.0f};
+constexpr Color kDarkText{0.082f, 0.063f, 0.047f, 1.0f};
+constexpr Color kScrim{0.0f, 0.0f, 0.0f, 0.62f};
 
 constexpr float kScreenW = 1280.0f;
 constexpr float kScreenH = 720.0f;
@@ -56,15 +60,113 @@ void pushQuad(std::vector<UiVertex>* out, float x, float y, float w, float h, fl
     out->push_back(e);
 }
 
+std::string cleanText(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(in[i]);
+        if (c == '\n' || c == '\r' || c == '\t') {
+            out.push_back(' ');
+        } else if (c < 32) {
+            continue;
+        } else if (c >= 127) {
+            // Replace each UTF-8 sequence with one placeholder, since the
+            // bitmap font covers printable ASCII only.
+            if ((c & 0xC0) != 0x80) out.push_back('?');
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return out;
+}
+
+const ui_font::Glyph& glyphFor(int setIdx, unsigned char uc) {
+    if (setIdx < 0 || setIdx >= ui_font::kNumSets) setIdx = ui_font::kBody;
+    if (uc < ui_font::kFirstChar || uc > ui_font::kLastChar) uc = '?';
+    return ui_font::kSets[setIdx].glyphs[uc - ui_font::kFirstChar];
+}
+
+float textWidth(const std::string& s, int setIdx) {
+    float w = 0.0f;
+    for (unsigned char ch : s) {
+        w += glyphFor(setIdx, ch).advance;
+    }
+    return w;
+}
+
+// Fit text to maxWidth, adding "..." when clipped.
+std::string fitText(const std::string& s, int setIdx, float maxWidth) {
+    if (maxWidth <= 0.0f) return std::string();
+    if (textWidth(s, setIdx) <= maxWidth) return s;
+    const float dotsW = textWidth("...", setIdx);
+    if (dotsW > maxWidth) return std::string();
+    std::string out;
+    float w = 0.0f;
+    for (unsigned char ch : s) {
+        float adv = glyphFor(setIdx, ch).advance;
+        if (w + adv + dotsW > maxWidth) break;
+        out.push_back(static_cast<char>(ch));
+        w += adv;
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out + "...";
+}
+
 struct Canvas {
     UiFrame* frame = nullptr;
 
-    void rect(float x, float y, float w, float h, Color c) {
-        pushQuad(&frame->back, x, y, w, h, ui_font::kWhiteU0, ui_font::kWhiteV0, ui_font::kWhiteU1, ui_font::kWhiteV1, c);
+    void rect(float x, float y, float w, float h, Color c, bool front = false) {
+        std::vector<UiVertex>* list = front ? &frame->front : &frame->back;
+        pushQuad(list, x, y, w, h, ui_font::kWhiteU0, ui_font::kWhiteV0, ui_font::kWhiteU1, ui_font::kWhiteV1, c);
     }
 
-    void rectFront(float x, float y, float w, float h, Color c) {
-        pushQuad(&frame->front, x, y, w, h, ui_font::kWhiteU0, ui_font::kWhiteV0, ui_font::kWhiteU1, ui_font::kWhiteV1, c);
+    // Filled rounded rectangle, built as a triangle fan in the vertex list.
+    void roundRect(float x, float y, float w, float h, float radius, Color c, bool front = false) {
+        if (w <= 0.0f || h <= 0.0f) return;
+        if (radius < 0.0f) radius = 0.0f;
+        if (radius > w * 0.5f) radius = w * 0.5f;
+        if (radius > h * 0.5f) radius = h * 0.5f;
+        std::vector<UiVertex>* out = front ? &frame->front : &frame->back;
+
+        struct Pt {
+            float x, y;
+        };
+        Pt ring[4 * 6 + 1];
+        int n = 0;
+        const int seg = 5;
+        const float pi = 3.14159265358979323846f;
+
+        auto addArc = [&](float cx, float cy, float startDeg) {
+            for (int i = 0; i <= seg; ++i) {
+                float a = (startDeg + (90.0f * static_cast<float>(i) / static_cast<float>(seg))) * pi / 180.0f;
+                ring[n++] = {cx + cosf(a) * radius, cy + sinf(a) * radius};
+            }
+        };
+        // Clockwise from the top-left corner.
+        addArc(x + radius, y + radius, 180.0f);
+        addArc(x + w - radius, y + radius, 270.0f);
+        addArc(x + w - radius, y + h - radius, 0.0f);
+        addArc(x + radius, y + h - radius, 90.0f);
+
+        const float u = ui_font::kWhiteU0;
+        const float v = ui_font::kWhiteV0;
+        UiVertex center{toClipX(x + w * 0.5f), toClipY(y + h * 0.5f), u, v, c.r, c.g, c.b, c.a};
+        for (int i = 0; i < n - 1; ++i) {
+            UiVertex a{toClipX(ring[i].x), toClipY(ring[i].y), u, v, c.r, c.g, c.b, c.a};
+            UiVertex b{toClipX(ring[i + 1].x), toClipY(ring[i + 1].y), u, v, c.r, c.g, c.b, c.a};
+            out->push_back(center);
+            out->push_back(a);
+            out->push_back(b);
+        }
+    }
+
+    void pill(float x, float y, float w, float h, Color c, bool front = false) {
+        roundRect(x, y, w, h, h * 0.5f, c, front);
+    }
+
+    void roundOutline(float x, float y, float w, float h, float radius, float thickness, Color fill, Color border) {
+        roundRect(x - thickness, y - thickness, w + thickness * 2.0f, h + thickness * 2.0f, radius + thickness, border);
+        roundRect(x, y, w, h, radius, fill);
     }
 
     void icon(float x, float y, float w, float h, uint32_t textureIndex) {
@@ -74,293 +176,624 @@ struct Canvas {
         frame->icons.push_back(std::move(batch));
     }
 
-    void glyph(char ch, float x, float y, float scale, Color c) {
-        unsigned char uc = static_cast<unsigned char>(ch);
-        if (uc < ui_font::kFirstChar || uc > ui_font::kLastChar) {
-            uc = '?';
-        }
-        int idx = uc - ui_font::kFirstChar;
-        int col = idx % ui_font::kCols;
-        int row = idx / ui_font::kCols;
-        float u0 = static_cast<float>(col * ui_font::kCellW) / static_cast<float>(ui_font::kAtlasW);
-        float u1 = static_cast<float>((col + 1) * ui_font::kCellW) / static_cast<float>(ui_font::kAtlasW);
-        float v0 = static_cast<float>(row * ui_font::kCellH) / static_cast<float>(ui_font::kAtlasH);
-        float v1 = static_cast<float>((row + 1) * ui_font::kCellH) / static_cast<float>(ui_font::kAtlasH);
-        pushQuad(&frame->front, x, y, ui_font::kCellW * scale, ui_font::kCellH * scale, u0, v0, u1, v1, c);
+    void glyph(unsigned char uc, float x, float y, int setIdx, Color c) {
+        const ui_font::Glyph& g = glyphFor(setIdx, uc);
+        if (g.w == 0 || g.h == 0) return;
+        float u0 = static_cast<float>(g.x) / static_cast<float>(ui_font::kAtlasW);
+        float v0 = static_cast<float>(g.y) / static_cast<float>(ui_font::kAtlasH);
+        float u1 = static_cast<float>(g.x + g.w) / static_cast<float>(ui_font::kAtlasW);
+        float v1 = static_cast<float>(g.y + g.h) / static_cast<float>(ui_font::kAtlasH);
+        pushQuad(&frame->front, x, y, static_cast<float>(g.w), static_cast<float>(g.h), u0, v0, u1, v1, c);
     }
 
-    void text(float x, float y, const std::string& s, float scale, Color c) {
-        for (size_t i = 0; i < s.size(); ++i) {
-            if (s[i] != ' ') {
-                glyph(s[i], x + static_cast<float>(i) * ui_font::kAdvance * scale, y, scale, c);
+    void text(float x, float y, const std::string& s, int setIdx, Color c) {
+        int pen = static_cast<int>(lroundf(x));
+        int top = static_cast<int>(lroundf(y));
+        for (unsigned char ch : s) {
+            const ui_font::Glyph& g = glyphFor(setIdx, ch);
+            if (g.w != 0 && g.h != 0) {
+                glyph(ch, static_cast<float>(pen + g.xoff), static_cast<float>(top + g.yoff), setIdx, c);
             }
+            pen += g.advance;
         }
     }
 };
 
-float textWidth(const std::string& s, float scale) {
-    if (s.empty()) return 0.0f;
-    return (static_cast<float>(s.size() - 1) * ui_font::kAdvance + ui_font::kCellW) * scale;
+void textRight(Canvas& c, float rightX, float y, const std::string& s, int setIdx, Color col) {
+    c.text(rightX - textWidth(s, setIdx), y, s, setIdx, col);
 }
 
-void drawTextRight(Canvas& c, float rightX, float y, const std::string& s, float scale, Color col) {
-    float w = textWidth(s, scale);
-    c.text(rightX - w, y, s, scale, col);
+void textCentered(Canvas& c, float centerX, float y, const std::string& s, int setIdx, Color col) {
+    c.text(centerX - textWidth(s, setIdx) * 0.5f, y, s, setIdx, col);
 }
 
-void drawTextCentered(Canvas& c, float centerX, float y, const std::string& s, float scale, Color col) {
-    float w = textWidth(s, scale);
-    c.text(centerX - w * 0.5f, y, s, scale, col);
+// Draw text so its capital letters sit vertically centered on centerY.
+void textVCentered(Canvas& c, float x, float centerY, const std::string& s, int setIdx, Color col) {
+    int size = ui_font::kSets[setIdx].size;
+    c.text(x, centerY - static_cast<float>(lroundf(size * 0.70f)), s, setIdx, col);
 }
 
-std::string upper(std::string s) {
-    for (char& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+void textCenteredPill(Canvas& c, float x, float y, float w, float h, const std::string& s, int setIdx, Color col) {
+    textVCentered(c, x + (w - textWidth(s, setIdx)) * 0.5f, y + h * 0.5f, s, setIdx, col);
+}
+
+std::string lowerAscii(std::string s) {
+    for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     return s;
 }
 
-std::string truncate(const std::string& s, size_t maxChars) {
-    if (s.size() <= maxChars) return s;
-    if (maxChars <= 2) return s.substr(0, maxChars);
-    return s.substr(0, maxChars - 2) + "..";
+std::string trimText(const std::string& s) {
+    size_t a = 0;
+    while (a < s.size() && s[a] == ' ') ++a;
+    size_t b = s.size();
+    while (b > a && s[b - 1] == ' ') --b;
+    return s.substr(a, b - a);
 }
 
-// Word wrap with hard splits for long words. Adds ".." when clipped.
-std::vector<std::string> wrapLines(const std::string& text, size_t maxChars, size_t maxLines) {
+std::vector<std::string> wrapLines(const std::string& raw, int setIdx, float maxWidth, int maxLines) {
     std::vector<std::string> lines;
-    if (maxChars < 4 || maxLines == 0) return lines;
-    std::string cur;
+    if (maxWidth < 8.0f || maxLines <= 0) return lines;
+    std::string text = cleanText(raw);
+    std::vector<std::string> words;
     size_t i = 0;
     while (i < text.size()) {
         while (i < text.size() && text[i] == ' ') ++i;
         size_t start = i;
         while (i < text.size() && text[i] != ' ') ++i;
-        if (i == start) break;
-        std::string word = text.substr(start, i - start);
-        // Hard-split very long words.
-        while (word.size() > maxChars) {
+        if (i > start) words.push_back(text.substr(start, i - start));
+    }
+
+    std::string cur;
+    for (const std::string& word : words) {
+        std::string w = word;
+        while (textWidth(w, setIdx) > maxWidth && w.size() > 1) {
+            size_t take = w.size();
+            while (take > 1 && textWidth(w.substr(0, take), setIdx) > maxWidth) --take;
             if (!cur.empty()) {
                 lines.push_back(cur);
                 cur.clear();
             }
-            lines.push_back(word.substr(0, maxChars));
-            word = word.substr(maxChars);
+            lines.push_back(w.substr(0, take));
+            w = w.substr(take);
         }
-        if (word.empty()) continue;
-        if (cur.empty()) {
-            cur = word;
-        } else if (cur.size() + 1 + word.size() <= maxChars) {
-            cur += ' ';
-            cur += word;
+        if (w.empty()) continue;
+        std::string candidate = cur.empty() ? w : cur + " " + w;
+        if (textWidth(candidate, setIdx) <= maxWidth) {
+            cur = candidate;
         } else {
-            lines.push_back(cur);
-            cur = word;
+            if (!cur.empty()) lines.push_back(cur);
+            cur = w;
         }
     }
     if (!cur.empty()) lines.push_back(cur);
 
-    if (lines.size() > maxLines) {
-        lines.resize(maxLines);
-        lines.back() = truncate(lines.back(), maxChars);
+    if (static_cast<int>(lines.size()) > maxLines) {
+        lines.resize(static_cast<size_t>(maxLines));
+        lines.back() = fitText(lines.back() + " ...", setIdx, maxWidth);
     }
     return lines;
 }
 
-void drawPanel(Canvas& c, float x, float y, float w, float h, Color fill, Color border, float borderW = 2.0f) {
-    c.rect(x, y, w, h, border);
-    c.rect(x + borderW, y + borderW, w - borderW * 2.0f, h - borderW * 2.0f, fill);
-}
+// One item in the merged local + online list.
+struct HubItem {
+    bool installed = false;
+    bool fromSd = false;
+    int localIndex = -1;
+    int remoteIndex = -1;
+    std::string id;
+    std::string title;
+    std::string author;
+    std::string version;
+    std::string description;
+};
 
-void drawHeader(Canvas& c) {
-    c.rect(0, 0, kScreenW, 86, kHeader);
-    c.rect(0, 86, kScreenW, 4, kAccent);
-    c.rect(48, 20, 8, 46, kAccent);
-    c.text(68, 10, "NX-SPACES", 2.0f, kWhite);
-    c.text(386, 42, "CONTENT HUB", 1.0f, kTeal);
-    drawTextRight(c, kScreenW - 48, 26, "OFFLINE SANDBOX PLATFORM", 1.0f, kTextDim);
-    drawTextRight(c, kScreenW - 48, 52, "V0.2.2", 1.0f, kTextFaint);
-}
-
-void drawFooter(Canvas& c, const CatalogEntry* selected, int failed, int tab) {
-    c.rect(0, 580, kScreenW, 140, kHeader);
-    c.rect(0, 580, kScreenW, 2, kBorder);
-    if (tab == 0) {
-        if (selected) {
-            c.text(48, 588, truncate(upper(selected->pack.title), 46), 1.0f, kWhite);
-            std::string meta = "BY ";
-            meta += selected->pack.author.empty() ? "UNKNOWN AUTHOR" : upper(selected->pack.author);
-            if (!selected->pack.version.empty()) {
-                meta += "  V";
-                meta += upper(selected->pack.version);
-            }
-            meta += selected->fromSd ? "  /  SD CARD" : "  /  BUILT-IN";
-            drawTextRight(c, kScreenW - 48, 588, meta, 1.0f, kTeal);
-
-            std::string desc = selected->pack.description.empty()
-                                   ? "A user content pack. Map and Lua script are included in the .nxgame file."
-                                   : selected->pack.description;
-            c.text(48, 616, truncate(upper(desc), 68), 1.0f, kTextDim);
-            char stats[96];
-            snprintf(stats, sizeof(stats), "%d BOX%s  %d TRIGGER%s", selected->boxCount,
-                     selected->boxCount == 1 ? "" : "ES", selected->triggerCount,
-                     selected->triggerCount == 1 ? "" : "S");
-            c.text(48, 644, stats, 1.0f, kTextFaint);
-        } else {
-            c.text(48, 588, "NO GAMES INSTALLED", 1.0f, kWhite);
-            c.text(48, 616, "Put .nxgame packs in sdmc:/switch/NX-spaces/games/ and reboot.", 1.0f, kTextDim);
-        }
-        if (failed > 0) {
-            char msg[96];
-            snprintf(msg, sizeof(msg), "%d PACK(S) SKIPPED - CHECK LOG.TXT", failed);
-            drawTextRight(c, kScreenW - 48, 644, msg, 1.0f, kAccent);
-        }
-        c.text(48, 674, "D-PAD: MOVE   L/R: PAGE   ZL/ZR: TAB   A: LAUNCH   +: EXIT", 1.0f, kTextFaint);
-    } else {
-        c.text(48, 588, tab == 1 ? "MAPS" : "ADD-ONS", 1.0f, kWhite);
-        c.text(48, 616, "THIS TAB IS RESERVED FOR FUTURE CONTENT TYPES.", 1.0f, kTextDim);
-        c.text(48, 674, "ZL/ZR: TAB   B: BACK TO GAMES   +: EXIT", 1.0f, kTextFaint);
-    }
-}
-
-void drawTabs(Canvas& c, int activeTab, int gameCount) {
-    struct TabDef {
-        const char* label;
-        float w;
+std::vector<HubItem> buildItems(const Catalog& catalog, const OnlineCatalog::Status& online, const std::string& query) {
+    std::vector<HubItem> items;
+    const std::string q = lowerAscii(trimText(query));
+    auto matches = [&](const HubItem& item) {
+        if (q.empty()) return true;
+        if (lowerAscii(item.title).find(q) != std::string::npos) return true;
+        if (lowerAscii(item.author).find(q) != std::string::npos) return true;
+        if (lowerAscii(item.description).find(q) != std::string::npos) return true;
+        if (lowerAscii(item.id).find(q) != std::string::npos) return true;
+        return false;
     };
-    char games[48];
-    snprintf(games, sizeof(games), "GAMES (%d)", gameCount);
-    TabDef tabs[3] = {
-        {games, 220.0f},
-        {"MAPS  SOON", 220.0f},
-        {"ADD-ONS  SOON", 250.0f},
+
+    std::vector<std::string> installedNames;
+    for (int i = 0; i < static_cast<int>(catalog.entries.size()); ++i) {
+        const CatalogEntry& entry = catalog.entries[i];
+        HubItem item;
+        item.installed = true;
+        item.fromSd = entry.fromSd;
+        item.localIndex = i;
+        item.id = entry.pack.name;
+        item.title = entry.pack.title;
+        item.author = entry.pack.author;
+        item.version = entry.pack.version;
+        item.description = entry.pack.description;
+        installedNames.push_back(lowerAscii(entry.pack.name));
+        if (matches(item)) {
+            items.push_back(std::move(item));
+        }
+    }
+
+    for (int i = 0; i < static_cast<int>(online.games.size()); ++i) {
+        const RemoteGame& game = online.games[i];
+        const std::string idLower = lowerAscii(game.id);
+        bool have = false;
+        for (const std::string& name : installedNames) {
+            if (name == idLower) {
+                have = true;
+                break;
+            }
+        }
+        if (have) continue;
+        HubItem item;
+        item.installed = false;
+        item.remoteIndex = i;
+        item.id = game.id;
+        item.title = game.title;
+        item.author = game.author;
+        item.version = game.version;
+        item.description = game.description;
+        if (matches(item)) {
+            items.push_back(std::move(item));
+        }
+    }
+    return items;
+}
+
+std::string sourceLabel(const HubItem& item) {
+    if (!item.installed) return "Online";
+    return item.fromSd ? "SD card" : "Built in";
+}
+
+Color sourceColor(const HubItem& item) {
+    if (!item.installed) return kTeal;
+    return item.fromSd ? kBlue : kTextFaint;
+}
+
+Color placeholderColor(const std::string& id) {
+    unsigned h = 2166136261u;
+    for (unsigned char c : id) {
+        h ^= c;
+        h *= 16777619u;
+    }
+    static const Color palette[] = {
+        {0.227f, 0.510f, 0.702f, 1.0f},
+        {0.235f, 0.573f, 0.541f, 1.0f},
+        {0.427f, 0.345f, 0.694f, 1.0f},
+        {0.678f, 0.388f, 0.278f, 1.0f},
+        {0.624f, 0.310f, 0.478f, 1.0f},
+        {0.259f, 0.463f, 0.686f, 1.0f},
+    };
+    return palette[h % (sizeof(palette) / sizeof(palette[0]))];
+}
+
+std::string initialsFor(const std::string& title) {
+    std::string t = cleanText(title);
+    std::string out;
+    bool newWord = true;
+    for (unsigned char c : t) {
+        if (c == ' ') {
+            newWord = true;
+            continue;
+        }
+        if (newWord && out.size() < 2) {
+            out.push_back(static_cast<char>(std::toupper(c)));
+            newWord = false;
+        }
+    }
+    if (out.empty()) return "?";
+    return out;
+}
+
+float drawPillButton(Canvas& c, float rightX, float y, const std::string& label, const std::string& key, bool active, Color labelCol) {
+    const float h = 38.0f;
+    const float pad = 16.0f;
+    const float gap = 10.0f;
+    float keyW = std::max(28.0f, textWidth(key, ui_font::kSmall) + 16.0f);
+    float labelW = textWidth(label, ui_font::kBody);
+    float w = pad + labelW + gap + keyW + pad;
+    float x = rightX - w;
+    Color bg = active ? kAccent : kSurfaceHigh;
+    Color fg = active ? kDarkText : labelCol;
+    c.roundRect(x, y, w, h, h * 0.5f, bg);
+    textVCentered(c, x + pad, y + h * 0.5f, label, ui_font::kBody, fg);
+    Color keyBg = active ? Color{0.98f, 0.84f, 0.74f, 1.0f} : kKeyBg;
+    Color keyFg = active ? kDarkText : kTextDim;
+    c.roundRect(x + w - pad - keyW, y + (h - 26.0f) * 0.5f, keyW, 26.0f, 8.0f, keyBg);
+    textCenteredPill(c, x + w - pad - keyW, y + (h - 26.0f) * 0.5f, keyW, 26.0f, key, ui_font::kSmall, keyFg);
+    return x;
+}
+
+int onlineCount(const OnlineCatalog::Status& online, const Catalog& catalog) {
+    std::vector<std::string> installedNames;
+    for (const CatalogEntry& e : catalog.entries) installedNames.push_back(lowerAscii(e.pack.name));
+    int count = 0;
+    for (const RemoteGame& game : online.games) {
+        bool have = false;
+        for (const std::string& name : installedNames) {
+            if (name == lowerAscii(game.id)) {
+                have = true;
+                break;
+            }
+        }
+        if (!have) ++count;
+    }
+    return count;
+}
+
+std::string pillLabelForStatus(const OnlineCatalog::Status& online) {
+    if (online.downloading) return "Downloading";
+    if (online.indexState == OnlineCatalog::IndexState::Loading) return "Checking";
+    return "Check online";
+}
+
+void drawHeader(Canvas& c, int activeTab, int itemCount, const Catalog& catalog,
+                const OnlineCatalog::Status& online, const std::string& query) {
+    // Logo mark.
+    c.roundRect(48, 20, 44, 44, 14, kAccent);
+    textCentered(c, 70, 15, "N", ui_font::kTitle, kDarkText);
+    c.text(106, 14, "NX-spaces", ui_font::kTitle, kWhite);
+    c.text(108, 55, "Content Hub", ui_font::kBody, kTextDim);
+
+    // Right buttons: Search, then Check online.
+    const std::string onlineLabel = pillLabelForStatus(online);
+    float onlineRight = kScreenW - 48.0f;
+    bool onlineBusy = online.indexState == OnlineCatalog::IndexState::Loading || online.downloading;
+    float onlineX = drawPillButton(c, onlineRight, 22, onlineLabel, "X", false, onlineBusy ? kTeal : kWhite);
+    std::string searchLabel = "Search";
+    bool searchActive = !query.empty();
+    if (searchActive) {
+        searchLabel = "Search: " + fitText(cleanText(query), ui_font::kBody, 150.0f);
+    }
+    drawPillButton(c, onlineX - 12.0f, 22, searchLabel, "Y", searchActive, kWhite);
+
+    // Status line under the buttons.
+    std::string status;
+    Color statusCol = kTextFaint;
+    if (!online.notice.empty()) {
+        status = fitText(cleanText(online.notice), ui_font::kSmall, 520.0f);
+        statusCol = online.noticeError ? kAccent : kTeal;
+    } else if (online.indexState == OnlineCatalog::IndexState::Loading) {
+        status = "Checking the content repo...";
+        statusCol = kTeal;
+    } else if (online.downloading) {
+        status = "Downloading " + fitText(cleanText(online.downloadTitle), ui_font::kSmall, 420.0f);
+        statusCol = kTeal;
+    } else if (online.indexState == OnlineCatalog::IndexState::Ready) {
+        int fresh = onlineCount(online, catalog);
+        if (fresh > 0) {
+            char buf[64];
+            snprintf(buf, sizeof(buf), "%d new game%s online", fresh, fresh == 1 ? "" : "s");
+            status = buf;
+            statusCol = kTeal;
+        } else {
+            status = "Online catalog is up to date";
+            statusCol = kTextFaint;
+        }
+    } else if (online.indexState == OnlineCatalog::IndexState::Error) {
+        status = "Online check failed - see log.txt";
+        statusCol = kAccent;
+    } else {
+        status = "Offline";
+        statusCol = kTextFaint;
+    }
+    if (!status.empty()) {
+        textRight(c, kScreenW - 48.0f, 62, status, ui_font::kSmall, statusCol);
+    }
+
+    // Tabs row.
+    struct TabDef {
+        const char* name;
+        const char* suffix;
+    };
+    char gamesSuffix[32];
+    snprintf(gamesSuffix, sizeof(gamesSuffix), "%d", itemCount);
+    TabDef tabs[Hub::kNumTabs] = {
+        {"Games", gamesSuffix},
+        {"Maps", "Soon"},
+        {"Add-ons", "Soon"},
     };
     float x = 48.0f;
-    for (int i = 0; i < 3; ++i) {
-        float w = tabs[i].w;
+    for (int i = 0; i < Hub::kNumTabs; ++i) {
         bool active = i == activeTab;
-        if (active) {
-            c.rect(x, 98, w, 34, kAccent);
-            c.text(x + 16, 98, tabs[i].label, 1.0f, kDarkText);
-        } else {
-            c.rect(x, 98, w, 34, kBorder);
-            c.rect(x + 2, 100, w - 4, 28, kCard);
-            c.text(x + 16, 98, tabs[i].label, 1.0f, kTextDim);
+        std::string label = tabs[i].name;
+        float w = 32.0f + textWidth(label, ui_font::kBody);
+        if (tabs[i].suffix && tabs[i].suffix[0]) {
+            w += 10.0f + textWidth(tabs[i].suffix, ui_font::kSmall);
         }
-        x += w + 12.0f;
+        Color bg = active ? kAccent : kSurface;
+        Color fg = active ? kDarkText : kTextDim;
+        Color suffixCol = active ? kDarkText : kTextFaint;
+        c.roundRect(x, 100, w, 36, 18, bg);
+        textVCentered(c, x + 16, 118, label, ui_font::kBody, fg);
+        if (tabs[i].suffix && tabs[i].suffix[0]) {
+            textVCentered(c, x + 16 + textWidth(label, ui_font::kBody) + 10.0f, 119,
+                          tabs[i].suffix, ui_font::kSmall, suffixCol);
+        }
+        x += w + 10.0f;
     }
+
+    (void)activeTab;
 }
 
-void drawGameCard(Canvas& c, const CatalogEntry& entry, int catalogIndex, float x, float y, bool selected) {
-    float w = hub_layout::kCardW;
-    float h = hub_layout::kCardH;
-
-    // Shadow.
-    c.rect(x + 5, y + 6, w, h, Color{0.02f, 0.03f, 0.055f, 0.55f});
-
-    float borderW = selected ? 3.0f : 2.0f;
-    Color border = selected ? kAccent : kBorderSoft;
-    drawPanel(c, x, y, w, h, selected ? kCardSelected : kCard, border, borderW);
+void drawGameCard(Canvas& c, const HubItem& item, float x, float y, bool selected) {
+    const float w = hub_layout::kCardW;
+    const float h = hub_layout::kCardH;
 
     if (selected) {
-        c.rect(x + borderW, y + borderW, w - borderW * 2.0f, 4, kAccentSoft);
+        c.roundRect(x - 2.0f, y - 2.0f, w + 4.0f, h + 4.0f, 22.0f, kAccent);
+        c.roundRect(x, y, w, h, 20.0f, kSurfaceSelected);
+    } else {
+        c.roundRect(x, y, w, h, 20.0f, kSurface);
     }
 
-    // Icon frame.
-    const float iconX = x + 16.0f;
-    const float iconY = y + 16.0f;
-    const float iconSize = 96.0f;
-    c.rect(iconX - 2, iconY - 2, iconSize + 4, iconSize + 4, selected ? kAccent : kBorder);
-    c.rect(iconX, iconY, iconSize, iconSize, kIconBg);
-    c.icon(iconX, iconY, iconSize, iconSize, static_cast<uint32_t>(catalogIndex + 1));
+    // Icon tile.
+    const float tileX = x + 18.0f;
+    const float tileY = y + 20.0f;
+    const float tileSize = 96.0f;
+    if (item.installed) {
+        c.roundRect(tileX - 4.0f, tileY - 4.0f, tileSize + 8.0f, tileSize + 8.0f, 20.0f, kIconTile);
+        c.icon(tileX, tileY, tileSize, tileSize, static_cast<uint32_t>(item.localIndex + 1));
+    } else {
+        c.roundRect(tileX, tileY, tileSize, tileSize, 22.0f, placeholderColor(item.id));
+        std::string initials = initialsFor(item.title);
+        textCentered(c, tileX + tileSize * 0.5f, tileY + 31.0f, initials, ui_font::kTitle, kWhite);
+    }
+
+    // Source tag under the icon.
+    {
+        std::string tag = sourceLabel(item);
+        float tagW = textWidth(tag, ui_font::kSmall) + 20.0f;
+        c.roundRect(tileX, y + 134.0f, tagW, 26.0f, 13.0f, kSurfaceHigh);
+        textCenteredPill(c, tileX, y + 134.0f, tagW, 26.0f, tag, ui_font::kSmall, sourceColor(item));
+    }
 
     // Text column.
-    const float tx = x + 128.0f;
-    const size_t chars = 14;
-    std::vector<std::string> titleLines = wrapLines(upper(entry.pack.title), chars, 2);
-    while (titleLines.size() < 2) titleLines.push_back("");
-    c.text(tx, y + 10, titleLines[0], 1.0f, kWhite);
-    c.text(tx, y + 38, titleLines[1], 1.0f, kWhite);
+    const float tx = x + 132.0f;
+    const float textW = w - 132.0f - 18.0f;
+    std::string title = item.title.empty() ? "Untitled game" : cleanText(item.title);
+    std::vector<std::string> titleLines = wrapLines(title, ui_font::kLabel, textW, 2);
+    if (titleLines.empty()) titleLines.push_back("Untitled game");
+    float ty = y + 14.0f;
+    for (size_t i = 0; i < titleLines.size(); ++i) {
+        c.text(tx, ty, titleLines[i], ui_font::kLabel, kWhite);
+        ty += 32.0f;
+    }
 
-    std::string author = entry.pack.author.empty() ? "UNKNOWN AUTHOR" : upper(entry.pack.author);
-    if (!entry.pack.version.empty()) author += " V" + upper(entry.pack.version);
-    c.text(tx, y + 70, truncate(author, chars), 1.0f, kTeal);
+    std::string author = item.author.empty() ? "Unknown creator" : cleanText(item.author);
+    if (!item.version.empty()) author += "  /  v" + cleanText(item.version);
+    c.text(tx, ty + 2.0f, fitText(author, ui_font::kBody, textW), ui_font::kBody, sourceColor(item));
+    ty += 26.0f;
 
-    std::vector<std::string> descLines = wrapLines(entry.pack.description, chars, 2);
-    if (descLines.empty()) descLines.push_back("NO DESCRIPTION");
-    if (descLines.size() < 2) descLines.push_back("");
-    c.text(tx, y + 100, descLines[0], 1.0f, kTextDim);
-    c.text(tx, y + 126, descLines[1], 1.0f, kTextDim);
-
-    // Source badge.
-    std::string badge = entry.fromSd ? "SD CARD" : "BUILT-IN";
-    float badgeW = textWidth(badge, 1.0f) + 18.0f;
-    float badgeY = y + h - 30.0f;
-    c.rect(iconX, badgeY, badgeW, 24, entry.fromSd ? kBadgeSd : kBadgeBuiltin);
-    c.text(iconX + 9, badgeY - 6, badge, 1.0f, entry.fromSd ? kTeal : kTextDim);
-
-    char count[32];
-    snprintf(count, sizeof(count), "%02d", catalogIndex + 1);
-    drawTextRight(c, x + w - 16, badgeY - 6, count, 1.0f, kTextFaint);
+    std::string desc = item.description.empty() ? "No description." : cleanText(item.description);
+    std::vector<std::string> descLines = wrapLines(desc, ui_font::kSmall, textW, 2);
+    float dy = ty + 4.0f;
+    for (const std::string& line : descLines) {
+        c.text(tx, dy, line, ui_font::kSmall, kTextDim);
+        dy += 22.0f;
+    }
 }
 
-void drawGamesTab(Canvas& c, const Catalog& catalog, int selected) {
-    const int count = static_cast<int>(catalog.entries.size());
+void drawEmptyState(Canvas& c, const std::string& query, const std::string& onlineHint) {
+    c.roundRect(280, 236, 720, 236, 28, kSurface);
+    if (!query.empty()) {
+        textCentered(c, 640, 264, "No games match", ui_font::kTitle, kWhite);
+        textCentered(c, 640, 330, "\"" + fitText(cleanText(query), ui_font::kLabel, 560.0f) + "\"", ui_font::kLabel, kAccent);
+        textCentered(c, 640, 396, "Press Y to edit the search, or B to clear it.", ui_font::kBody, kTextDim);
+    } else {
+        textCentered(c, 640, 264, "No games yet", ui_font::kTitle, kWhite);
+        textCentered(c, 640, 332, onlineHint, ui_font::kBody, kTextDim);
+        textCentered(c, 640, 368, "Or copy .nxgame files to sdmc:/switch/NX-spaces/games/", ui_font::kSmall, kTextFaint);
+    }
+}
+
+void drawGamesTab(Canvas& c, const std::vector<HubItem>& items, int selected, int page,
+                  const Catalog& catalog, const OnlineCatalog::Status& online, const std::string& query) {
+    const int count = static_cast<int>(items.size());
     if (count == 0) {
-        drawPanel(c, 140, 190, 1000, 300, kCard, kBorderSoft, 2.0f);
-        drawTextCentered(c, 640, 230, "NO GAMES FOUND", 2.0f, kWhite);
-        drawTextCentered(c, 640, 320, "DROP .NXGAME PACKS INTO SDMC:/SWITCH/NX-SPACES/GAMES/", 1.0f, kTextDim);
-        drawTextCentered(c, 640, 350, "EACH PACK NEEDS ACTIVITY.PNG, MAP.NXMAP AND MAIN.LUA", 1.0f, kTextDim);
-        return;
+        std::string hint = "Press X to check the online catalog for new games.";
+        if (online.indexState == OnlineCatalog::IndexState::Loading) hint = "Checking the content repo...";
+        else if (online.indexState == OnlineCatalog::IndexState::Ready) hint = "The online catalog has no new games right now.";
+        drawEmptyState(c, query, hint);
+    } else {
+        int first = page * Hub::kPageSize;
+        for (int slot = 0; slot < Hub::kPageSize; ++slot) {
+            int idx = first + slot;
+            if (idx >= count) break;
+            int col = slot % Hub::kCols;
+            int row = slot / Hub::kCols;
+            float x = hub_layout::kStartX + static_cast<float>(col) * (hub_layout::kCardW + hub_layout::kGapX);
+            float y = hub_layout::kStartY + static_cast<float>(row) * (hub_layout::kCardH + hub_layout::kGapY);
+            drawGameCard(c, items[static_cast<size_t>(idx)], x, y, idx == selected);
+        }
     }
 
-    int page = selected / Hub::kPageSize;
-    int first = page * Hub::kPageSize;
-    for (int slot = 0; slot < Hub::kPageSize; ++slot) {
-        int idx = first + slot;
-        if (idx >= count) break;
-        int col = slot % Hub::kCols;
-        int row = slot / Hub::kCols;
-        float x = hub_layout::kStartX + static_cast<float>(col) * (hub_layout::kCardW + hub_layout::kGapX);
-        float y = hub_layout::kStartY + static_cast<float>(row) * (hub_layout::kCardH + hub_layout::kGapY);
-        drawGameCard(c, catalog.entries[idx], idx, x, y, idx == selected);
+    // Page or result count on the tab row, right aligned.
+    if (count > 0) {
+        int pages = (count + Hub::kPageSize - 1) / Hub::kPageSize;
+        char info[64];
+        if (!query.empty()) {
+            snprintf(info, sizeof(info), "%d result%s  /  page %d of %d", count, count == 1 ? "" : "s",
+                     page + 1, pages);
+        } else {
+            snprintf(info, sizeof(info), "Page %d of %d  /  %d game%s", page + 1, pages,
+                     count, count == 1 ? "" : "s");
+        }
+        textRight(c, kScreenW - 48.0f, 107, info, ui_font::kSmall, kTextDim);
     }
-
-    int pages = (count + Hub::kPageSize - 1) / Hub::kPageSize;
-    char pageText[48];
-    snprintf(pageText, sizeof(pageText), "PAGE %d/%d  -  %d PACK%s", page + 1, pages, count, count == 1 ? "" : "S");
-    drawTextRight(c, kScreenW - 48, 100, pageText, 1.0f, kTextDim);
+    (void)catalog;
+    (void)online;
 }
 
 void drawComingSoonTab(Canvas& c, int tab) {
-    const char* name = tab == 1 ? "MAPS" : "ADD-ONS";
-    drawPanel(c, 140, 186, 1000, 340, kCard, kBorderSoft, 2.0f);
-    c.rect(140, 186, 1000, 4, kTeal);
-    drawTextCentered(c, 640, 222, name, 2.0f, kWhite);
-    drawTextCentered(c, 640, 316, "COMING LATER", 1.0f, kAccent);
-    if (tab == 1) {
-        drawTextCentered(c, 640, 366, "MAPS WILL LET YOU BROWSE AND LAUNCH STANDALONE MAP PACKS.", 1.0f, kTextDim);
-        drawTextCentered(c, 640, 396, "THE HUB IS BUILT FOR MORE CONTENT TYPES THAN GAMES.", 1.0f, kTextDim);
+    const char* name = tab == 1 ? "Maps" : "Add-ons";
+    c.roundRect(240, 208, 800, 292, 30, kSurface);
+    c.roundRect(240 + 36, 208 + 40, 64, 64, 20, tab == 1 ? kTeal : kPurple);
+    textCentered(c, 240 + 68, 208 + 56, tab == 1 ? "M" : "A", ui_font::kTitle, kBg);
+    c.text(376, 236, name, ui_font::kTitle, kWhite);
+    float pillW = textWidth("Coming later", ui_font::kSmall) + 28.0f;
+    c.roundRect(378, 296, pillW, 28, 14, kSurfaceHigh);
+    textCenteredPill(c, 378, 296, pillW, 28, "Coming later", ui_font::kSmall, kTeal);
+    const char* body = tab == 1
+                           ? "Maps will let you browse and launch standalone map packs from the hub."
+                           : "Add-ons will let you turn extra content on for the games you install.";
+    c.text(378, 346, body, ui_font::kBody, kTextDim);
+    c.text(378, 410, "Games are ready now. More tabs are on the roadmap.", ui_font::kBody, kTextFaint);
+}
+
+void drawFooter(Canvas& c, const std::vector<HubItem>& items, int selected, const Catalog& catalog, int tab) {
+    c.rect(0, 588, kScreenW, 132, kFooter);
+    c.rect(0, 588, kScreenW, 1, kLine);
+
+    if (tab == 0) {
+        if (selected >= 0 && selected < static_cast<int>(items.size())) {
+            const HubItem& item = items[static_cast<size_t>(selected)];
+            std::string title = item.title.empty() ? "Untitled game" : cleanText(item.title);
+            c.text(48, 592, fitText(title, ui_font::kLabel, 880.0f), ui_font::kLabel, kWhite);
+
+            std::string meta = "by " + std::string(item.author.empty() ? "Unknown creator" : cleanText(item.author));
+            if (!item.version.empty()) meta += "  /  v" + cleanText(item.version);
+            meta += "  /  " + sourceLabel(item);
+            c.text(48, 623, fitText(meta, ui_font::kSmall, 900.0f), ui_font::kSmall, sourceColor(item));
+
+            std::string desc = item.description.empty() ? "No description." : cleanText(item.description);
+            std::vector<std::string> lines = wrapLines(desc, ui_font::kBody, 940.0f, 2);
+            float dy = 640.0f;
+            for (const std::string& line : lines) {
+                c.text(48, dy, line, ui_font::kBody, kTextDim);
+                dy += 23.0f;
+            }
+            if (catalog.failed > 0) {
+                char skipped[64];
+                snprintf(skipped, sizeof(skipped), "%d pack%s skipped - see log.txt", catalog.failed,
+                         catalog.failed == 1 ? "" : "s");
+                textRight(c, kScreenW - 48.0f, 623, skipped, ui_font::kSmall, kAccent);
+            }
+
+            std::string hintA = item.installed ? "A  Launch" : "A  Download";
+            c.text(48, 692, "D-pad  Move     " + hintA + "     Y  Search     X  Check online     L / R  Page     ZL / ZR  Tab     +  Exit",
+                   ui_font::kSmall, kTextFaint);
+        } else {
+            c.text(48, 602, "No games to show", ui_font::kLabel, kWhite);
+            c.text(48, 640, "Check the online catalog with X, or copy packs to the SD card.", ui_font::kBody, kTextDim);
+            c.text(48, 692, "D-pad  Move     Y  Search     X  Check online     ZL / ZR  Tab     +  Exit",
+                   ui_font::kSmall, kTextFaint);
+        }
     } else {
-        drawTextCentered(c, 640, 366, "ADD-ONS WILL LET YOU ENABLE EXTRAS FOR INSTALLED GAMES.", 1.0f, kTextDim);
-        drawTextCentered(c, 640, 396, "THE HUB IS BUILT FOR MORE CONTENT TYPES THAN GAMES.", 1.0f, kTextDim);
+        c.text(48, 606, tab == 1 ? "Maps" : "Add-ons", ui_font::kLabel, kWhite);
+        c.text(48, 644, "This tab is reserved for future content types.", ui_font::kBody, kTextDim);
+        c.text(48, 692, "ZL / ZR  Tab     B  Back to Games     +  Exit", ui_font::kSmall, kTextFaint);
     }
-    drawTextCentered(c, 640, 456, "USE GAMES NOW  -  MORE TABS ARE ON THE ROADMAP.", 1.0f, kTextFaint);
+    textRight(c, kScreenW - 48.0f, 692, "v0.3.0", ui_font::kSmall, kTextFaint);
+}
+
+void drawSearchOverlay(Canvas& c, const std::string& query, int kbRow, int kbCol) {
+    c.rect(0, 0, kScreenW, kScreenH, kScrim, true);
+
+    const float px = 120.0f;
+    const float py = 322.0f;
+    const float pw = 1040.0f;
+    const float ph = 374.0f;
+    c.roundRect(px, py, pw, ph, 28.0f, kSurface, true);
+
+    // Search field.
+    const float fx = px + 32.0f;
+    const float fy = py + 22.0f;
+    const float fw = pw - 64.0f;
+    const float fh = 50.0f;
+    c.roundRect(fx - 2.0f, fy - 2.0f, fw + 4.0f, fh + 4.0f, 27.0f, kAccent, true);
+    c.roundRect(fx, fy, fw, fh, 25.0f, kBg, true);
+    if (query.empty()) {
+        textVCentered(c, fx + 22.0f, fy + fh * 0.5f, "Type to search games", ui_font::kBody, kTextFaint);
+    } else {
+        std::string shown = fitText(query, ui_font::kBody, fw - 150.0f);
+        textVCentered(c, fx + 22.0f, fy + fh * 0.5f, shown, ui_font::kBody, kWhite);
+        float cursorX = fx + 22.0f + textWidth(shown, ui_font::kBody) + 2.0f;
+        c.roundRect(cursorX, fy + 14.0f, 2.0f, 22.0f, 1.0f, kAccent, true);
+    }
+    textRight(c, fx + fw - 20.0f, fy + 10.0f, "Y  Close", ui_font::kSmall, kTextFaint);
+
+    // Keyboard grid: 9 columns, rows A-I, J-R, S-Z+0, 1-9, then Space / Delete / Done.
+    const float gx = px + 32.0f;
+    const float gy = py + 88.0f;
+    const float gw = pw - 64.0f;
+    const float colW = gw / 9.0f;
+    const float rowH = 44.0f;
+    const float gap = 8.0f;
+    static const char* rows[4] = {
+        "ABCDEFGHI",
+        "JKLMNOPQR",
+        "STUVWXYZ0",
+        "123456789",
+    };
+
+    for (int row = 0; row < 5; ++row) {
+        float ry = gy + static_cast<float>(row) * (rowH + gap);
+        if (row < 4) {
+            for (int col = 0; col < 9; ++col) {
+                float kx = gx + static_cast<float>(col) * colW + gap * 0.5f;
+                float kw = colW - gap;
+                bool sel = row == kbRow && col == kbCol;
+                c.roundRect(kx, ry, kw, rowH, 11.0f, sel ? kAccent : kKeyBg, true);
+                std::string label(1, rows[row][col]);
+                textCenteredPill(c, kx, ry, kw, rowH, label, ui_font::kBody, sel ? kDarkText : kWhite);
+            }
+        } else {
+            struct WideKey {
+                const char* label;
+                int startCol;
+                int span;
+                const char* action;
+            };
+            WideKey keys[3] = {
+                {"Space", 0, 6, "space"},
+                {"Delete", 6, 2, "del"},
+                {"Done", 8, 1, "done"},
+            };
+            for (const WideKey& key : keys) {
+                float kx = gx + static_cast<float>(key.startCol) * colW + gap * 0.5f;
+                float kw = colW * static_cast<float>(key.span) - gap;
+                bool sel = false;
+                if (kbRow == 4) {
+                    if (key.startCol == 0) sel = kbCol <= 5;
+                    else if (key.startCol == 6) sel = kbCol >= 6 && kbCol <= 7;
+                    else sel = kbCol == 8;
+                }
+                c.roundRect(kx, ry, kw, rowH, 11.0f, sel ? kAccent : kKeyBg, true);
+                textCenteredPill(c, kx, ry, kw, rowH, key.label, ui_font::kBody, sel ? kDarkText : kWhite);
+            }
+        }
+    }
+    textCentered(c, kScreenW * 0.5f, 668.0f, "A  Type     B  Delete     X  Clear     Y  Close", ui_font::kSmall, kTextFaint);
 }
 
 } // namespace
 
 void Hub::reset(const Catalog& catalog) {
-    // Keep the current selection when returning from a game; clamp it on rescan.
     int count = static_cast<int>(catalog.entries.size());
     if (selected_ >= count) selected_ = count > 0 ? count - 1 : 0;
     if (selected_ < 0) selected_ = 0;
     if (tab_ < 0 || tab_ >= kNumTabs) tab_ = 0;
+    searchOpen_ = false;
     for (int i = 0; i < 4; ++i) {
         prevHeld_[i] = 0;
         heldFrames_[i] = 0;
     }
-    prevTabL_ = prevTabR_ = prevAccept_ = prevBack_ = false;
-    if (static_cast<int>(catalog.entries.size()) > selected_) {
-        LOG_INFO("hub: reset with %d pack(s)", static_cast<int>(catalog.entries.size()));
+    prevTabL_ = prevTabR_ = prevAccept_ = prevBack_ = prevSearch_ = prevOnline_ = false;
+    LOG_INFO("hub: reset with %d local pack(s)", static_cast<int>(catalog.entries.size()));
+}
+
+void Hub::focusPack(const std::string& packName, const Catalog& catalog, const OnlineCatalog::Status& online) {
+    std::vector<HubItem> items = buildItems(catalog, online, query_);
+    const std::string want = lowerAscii(packName);
+    for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+        if (items[static_cast<size_t>(i)].installed && lowerAscii(items[static_cast<size_t>(i)].id) == want) {
+            selected_ = i;
+            return;
+        }
     }
 }
 
@@ -383,7 +816,7 @@ bool Hub::dirPulse(int dir, bool held) {
     return fire;
 }
 
-HubAction Hub::update(const PadState& pad, const Catalog& catalog) {
+HubAction Hub::update(const PadState& pad, const Catalog& catalog, const OnlineCatalog::Status& online) {
     HubAction action;
     uint64_t buttons = padGetButtonsDown(&pad);
     uint64_t held = padGetButtons(&pad);
@@ -394,28 +827,19 @@ HubAction Hub::update(const PadState& pad, const Catalog& catalog) {
 
     bool tabL = (buttons & HidNpadButton_ZL) != 0;
     bool tabR = (buttons & HidNpadButton_ZR) != 0;
-    if (tabL && !prevTabL_) {
-        tab_ = (tab_ + kNumTabs - 1) % kNumTabs;
-    }
-    if (tabR && !prevTabR_) {
-        tab_ = (tab_ + 1) % kNumTabs;
-    }
-    prevTabL_ = tabL;
-    prevTabR_ = tabR;
-
     bool accept = (buttons & HidNpadButton_A) != 0;
     bool back = (buttons & HidNpadButton_B) != 0;
+    bool searchBtn = (buttons & HidNpadButton_Y) != 0;
+    bool onlineBtn = (buttons & HidNpadButton_X) != 0;
 
     // Left stick navigation with repeat, plus D-pad.
-    float sx = 0.0f, sy = 0.0f;
     HidAnalogStickState stick = padGetStickPos(&pad, 0);
-    sx = static_cast<float>(stick.x) / 32767.0f;
-    sy = static_cast<float>(stick.y) / 32767.0f;
+    float sx = static_cast<float>(stick.x) / 32767.0f;
+    float sy = static_cast<float>(stick.y) / 32767.0f;
     bool upHeld = (held & HidNpadButton_Up) != 0 || sy > 0.55f;
     bool downHeld = (held & HidNpadButton_Down) != 0 || sy < -0.55f;
     bool leftHeld = (held & HidNpadButton_Left) != 0 || sx < -0.55f;
     bool rightHeld = (held & HidNpadButton_Right) != 0 || sx > 0.55f;
-
     bool up = dirPulse(0, upHeld);
     bool down = dirPulse(1, downHeld);
     bool left = dirPulse(2, leftHeld);
@@ -423,7 +847,85 @@ HubAction Hub::update(const PadState& pad, const Catalog& catalog) {
     bool pageL = (buttons & HidNpadButton_L) != 0;
     bool pageR = (buttons & HidNpadButton_R) != 0;
 
-    const int count = static_cast<int>(catalog.entries.size());
+    // Search keyboard overlay captures input while it is open.
+    if (searchOpen_) {
+        static const int kRowCols[5] = {9, 9, 9, 9, 9};
+        if (left && kbCol_ > 0) --kbCol_;
+        if (right && kbCol_ + 1 < kRowCols[kbRow_]) ++kbCol_;
+        if (up && kbRow_ > 0) --kbRow_;
+        if (down && kbRow_ < 4) ++kbRow_;
+
+        auto appendChar = [&](char ch) {
+            if (query_.size() >= 28) return;
+            if (ch == ' ' && (query_.empty() || query_.back() == ' ')) return;
+            query_.push_back(ch);
+            selected_ = 0;
+        };
+        auto backspace = [&]() {
+            if (!query_.empty()) {
+                query_.pop_back();
+                selected_ = 0;
+            }
+        };
+
+        if (accept) {
+            static const char* rows[4] = {
+                "ABCDEFGHI",
+                "JKLMNOPQR",
+                "STUVWXYZ0",
+                "123456789",
+            };
+            if (kbRow_ < 4) {
+                appendChar(rows[kbRow_][kbCol_]);
+            } else if (kbCol_ <= 5) {
+                appendChar(' ');
+            } else if (kbCol_ <= 7) {
+                backspace();
+            } else {
+                searchOpen_ = false;
+            }
+        }
+        if (back) backspace();
+        if (onlineBtn) query_.clear();
+        if (searchBtn) searchOpen_ = false;
+        prevAccept_ = accept;
+        prevBack_ = back;
+        prevSearch_ = searchBtn;
+        prevOnline_ = onlineBtn;
+        prevTabL_ = tabL;
+        prevTabR_ = tabR;
+        return action;
+    }
+
+    // Normal hub input.
+    if (tabL && !prevTabL_) {
+        tab_ = (tab_ + kNumTabs - 1) % kNumTabs;
+        selected_ = 0;
+        searchOpen_ = false;
+    }
+    if (tabR && !prevTabR_) {
+        tab_ = (tab_ + 1) % kNumTabs;
+        selected_ = 0;
+        searchOpen_ = false;
+    }
+    prevTabL_ = tabL;
+    prevTabR_ = tabR;
+
+    if (searchBtn && !prevSearch_) {
+        searchOpen_ = true;
+        kbRow_ = 0;
+        kbCol_ = 0;
+    }
+    if (onlineBtn && !prevOnline_) {
+        action.refreshOnline = true;
+    }
+    if (!query_.empty() && back && !prevBack_) {
+        query_.clear();
+        selected_ = 0;
+    }
+
+    std::vector<HubItem> items = buildItems(catalog, online, query_);
+    const int count = static_cast<int>(items.size());
     if (selected_ >= count) selected_ = count > 0 ? count - 1 : 0;
     if (selected_ < 0) selected_ = 0;
 
@@ -470,21 +972,34 @@ HubAction Hub::update(const PadState& pad, const Catalog& catalog) {
                 }
             }
         }
-        if (accept && !prevAccept_ && count > 0 && catalog.entries[selected_].mapOk) {
-            action.launch = true;
-            action.packIndex = selected_;
+        if (accept && !prevAccept_ && count > 0) {
+            const HubItem& item = items[static_cast<size_t>(selected_)];
+            if (item.installed) {
+                if (item.localIndex >= 0 && item.localIndex < static_cast<int>(catalog.entries.size()) &&
+                    catalog.entries[item.localIndex].mapOk) {
+                    action.launch = true;
+                    action.packIndex = item.localIndex;
+                }
+            } else {
+                action.download = true;
+                action.remoteIndex = item.remoteIndex;
+            }
         }
     } else {
         if ((back && !prevBack_) || (accept && !prevAccept_)) {
             tab_ = 0;
+            selected_ = 0;
         }
     }
+
     prevAccept_ = accept;
     prevBack_ = back;
+    prevSearch_ = searchBtn;
+    prevOnline_ = onlineBtn;
     return action;
 }
 
-void Hub::buildFrame(const Catalog& catalog, UiFrame* frame) const {
+void Hub::buildFrame(const Catalog& catalog, const OnlineCatalog::Status& online, UiFrame* frame) const {
     frame->back.clear();
     frame->icons.clear();
     frame->front.clear();
@@ -492,17 +1007,21 @@ void Hub::buildFrame(const Catalog& catalog, UiFrame* frame) const {
     Canvas c;
     c.frame = frame;
 
-    drawHeader(c);
-    drawTabs(c, tab_, static_cast<int>(catalog.entries.size()));
+    std::vector<HubItem> items = buildItems(catalog, online, query_);
+    const int count = static_cast<int>(items.size());
+    int selected = selected_;
+    if (selected >= count) selected = count > 0 ? count - 1 : 0;
+    if (selected < 0) selected = 0;
+    int page = selected / kPageSize;
 
-    const CatalogEntry* selected = nullptr;
+    drawHeader(c, tab_, count, catalog, online, query_);
     if (tab_ == 0) {
-        if (!catalog.entries.empty() && selected_ >= 0 && selected_ < static_cast<int>(catalog.entries.size())) {
-            selected = &catalog.entries[selected_];
-        }
-        drawGamesTab(c, catalog, selected_);
+        drawGamesTab(c, items, selected, page, catalog, online, query_);
     } else {
         drawComingSoonTab(c, tab_);
     }
-    drawFooter(c, selected, catalog.failed, tab_);
+    drawFooter(c, items, selected, catalog, tab_);
+    if (searchOpen_) {
+        drawSearchOverlay(c, query_, kbRow_, kbCol_);
+    }
 }

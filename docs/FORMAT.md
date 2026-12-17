@@ -27,7 +27,9 @@ On startup the hub scans the installed content:
 1. `romfs:/games/base_sandbox.nxgame` (bundled, always listed first)
 2. Every `*.nxgame` file in `sdmc:/switch/NX-spaces/games/`, sorted by file name
 
-The hub shows up to 31 packs. Each pack is checked on load. If the ZIP, PNG icon, map, or metadata is invalid, the pack is skipped, the hub shows a skipped-pack count, and the reason goes to `sdmc:/switch/NX-spaces/log.txt` and stdout.
+The hub shows up to 64 installed packs. Each pack is checked on load. If the ZIP, PNG icon, map, or metadata is invalid, the pack is skipped, the hub shows a skipped-pack count, and the reason goes to `sdmc:/switch/NX-spaces/log.txt` and stdout.
+
+Online games from the community repository appear in the same list when they are not installed. Online entries whose ID matches an installed pack file name are hidden, so a game moves from Online to installed after download.
 
 ## `pack.ini` (optional)
 
@@ -40,7 +42,7 @@ Simple `key = value` text. Empty lines and lines starting with `#` are ignored. 
 | `version` | 20 | Pack version, for example `0.1.0` |
 | `description` | 320 | Short text for the card and hub footer |
 
-Empty values are treated as not set. Text is shown on the hub in uppercase; keep it short so it fits the cards.
+Empty values are treated as not set. Text is shown as written on the hub; keep it short so it fits the cards.
 
 ```ini
 # NX-spaces pack metadata (optional)
@@ -188,3 +190,40 @@ end
 ```
 
 See `games/base_sandbox/main.lua` for a complete example with collectibles, a lamp toggle, a goal trigger, and a beacon.
+
+## Online catalog (`index.json`)
+
+The client reads the catalog from:
+
+```text
+https://raw.githubusercontent.com/Bizzerowasnotavailable/NX-spaces-content/main/index.json
+```
+
+The content repository is <https://github.com/Bizzerowasnotavailable/NX-spaces-content>. Its `index.json` has this shape:
+
+```json
+{
+  "version": 1,
+  "games": [
+    {
+      "id": "sky_steps",
+      "title": "Sky Steps",
+      "author": "NX-spaces community",
+      "version": "0.1.0",
+      "description": "Climb the floating steps and collect five stars to light the sky beacon.",
+      "file": "packs/sky_steps.nxgame",
+      "size": 7534,
+      "sha256": "...",
+      "icon": "games/sky_steps/activity.png"
+    }
+  ]
+}
+```
+
+- `id`: pack ID. Used as the saved file name, `<id>.nxgame`. Use lowercase letters, digits, `_` or `-`, at most 48 characters.
+- `title`, `author`, `version`, `description`: text shown on the hub card and footer. The client shows printable ASCII only.
+- `file`: relative path in the content repository. It must start with `packs/`, end with `.nxgame`, and use only letters, digits, `_`, `-`, `.`, and `/`.
+- `size`, `sha256`, `icon`: extra fields for tools and future use. The current client ignores them.
+- Unknown fields are ignored, so the index can grow later.
+
+Pack files are downloaded from `https://raw.githubusercontent.com/Bizzerowasnotavailable/NX-spaces-content/main/<file>` and saved to `sdmc:/switch/NX-spaces/games/<id>.nxgame`. Downloads are limited to 32 MB and 128 online entries. On startup and when the user presses **X**, the client downloads the index on a worker thread. The current client does not verify HTTPS certificates. Browsing the catalog requires a network connection; installed games always work offline.

@@ -39,7 +39,7 @@ struct TextureUpload {
 // Draws either a running game (3D world) or the 2D content hub.
 class Renderer {
 public:
-    static constexpr int kMaxTextures = 40;
+    static constexpr int kMaxTextures = 65;
 
     Renderer() = default;
     ~Renderer();
