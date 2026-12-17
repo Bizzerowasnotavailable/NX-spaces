@@ -690,15 +690,15 @@ fn parse_box_model(data: &[u8], max_size: usize, max_boxes: usize) -> Result<(us
         if tok[0] != "box" {
             return Err(format!("model line {line_no}: unknown command: {}", tok[0]));
         }
-        if tok.len() != 10 {
-            return Err(format!("model line {line_no}: box needs x y z sx sy sz r g b"));
+        if tok.len() != 10 && tok.len() != 11 {
+            return Err(format!("model line {line_no}: box needs x y z sx sy sz r g b [useTexture]"));
         }
         if boxes >= max_boxes {
             return Err(format!(
                 "model line {line_no}: too many boxes (max {max_boxes})"
             ));
         }
-        let mut vals = [0.0f32; 9];
+        let mut vals = [0.0f32; 10];
         let mut i = 1usize;
         while i <= 9 {
             let raw_v = tok[i];
@@ -710,6 +710,17 @@ fn parse_box_model(data: &[u8], max_size: usize, max_boxes: usize) -> Result<(us
             }
             vals[i - 1] = v;
             i += 1;
+        }
+        // Optional 10th value: use texture (0 or 1).
+        if tok.len() == 11 {
+            let raw_v = tok[10];
+            let v: f32 = raw_v
+                .parse()
+                .map_err(|_| format!("model line {line_no}: value 10 is not a number: {raw_v}"))?;
+            if !v.is_finite() || (v != 0.0 && v != 1.0) {
+                return Err(format!("model line {line_no}: useTexture must be 0 or 1"));
+            }
+            vals[9] = v;
         }
         // Sizes are values 4..6 (x, y, z sizes) and must be positive.
         for j in 3..6 {

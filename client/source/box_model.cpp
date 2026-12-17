@@ -69,14 +69,36 @@ bool parseModelText(const uint8_t* data, size_t size, std::vector<ModelBox>* box
             }
             return false;
         }
+        float texFlag = 0.0f;
         std::string extra;
         if (ss >> extra) {
-            if (err) {
-                std::ostringstream os;
-                os << "model line " << lineNo << ": too many values on box line";
-                *err = os.str();
+            std::istringstream es(extra);
+            if (!(es >> texFlag)) {
+                if (err) {
+                    std::ostringstream os;
+                    os << "model line " << lineNo << ": useTexture must be 0 or 1";
+                    *err = os.str();
+                }
+                return false;
             }
-            return false;
+            std::string more;
+            if (ss >> more) {
+                if (err) {
+                    std::ostringstream os;
+                    os << "model line " << lineNo << ": too many values on box line";
+                    *err = os.str();
+                }
+                return false;
+            }
+            if (texFlag != 0.0f && texFlag != 1.0f) {
+                if (err) {
+                    std::ostringstream os;
+                    os << "model line " << lineNo << ": useTexture must be 0 or 1";
+                    *err = os.str();
+                }
+                return false;
+            }
+            box.useTexture = (texFlag > 0.5f);
         }
         if (sx <= 0.0f || sy <= 0.0f || sz <= 0.0f) {
             if (err) {

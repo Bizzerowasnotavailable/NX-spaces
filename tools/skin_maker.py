@@ -41,7 +41,7 @@ GRID = 0.05  # snap grid in meters
 
 
 class Box:
-    def __init__(self, x=0, y=0, z=0, sx=0.2, sy=0.2, sz=0.2, r=0.5, g=0.5, b=0.5):
+    def __init__(self, x=0, y=0, z=0, sx=0.2, sy=0.2, sz=0.2, r=0.5, g=0.5, b=0.5, use_texture=False):
         self.x = x
         self.y = y
         self.z = z
@@ -51,28 +51,33 @@ class Box:
         self.r = r
         self.g = g
         self.b = b
+        self.use_texture = use_texture
         self.selected = False
 
     def clone(self):
         return Box(self.x, self.y, self.z, self.sx, self.sy, self.sz,
-                   self.r, self.g, self.b)
+                   self.r, self.g, self.b, self.use_texture)
 
     def to_line(self):
-        return (f"box {self.x:.3f} {self.y:.3f} {self.z:.3f} "
+        base = (f"box {self.x:.3f} {self.y:.3f} {self.z:.3f} "
                 f"{self.sx:.3f} {self.sy:.3f} {self.sz:.3f} "
                 f"{self.r:.2f} {self.g:.2f} {self.b:.2f}")
+        if self.use_texture:
+            base += " 1"
+        return base
 
     @staticmethod
     def from_line(line):
         parts = line.split()
-        if len(parts) != 10 or parts[0] != "box":
+        if parts[0] != "box" or len(parts) not in (10, 11):
             return None
         try:
             vals = [float(v) for v in parts[1:]]
         except ValueError:
             return None
+        use_texture = (len(vals) >= 10 and vals[9] > 0.5)
         return Box(vals[0], vals[1], vals[2], vals[3], vals[4], vals[5],
-                   vals[6], vals[7], vals[8])
+                   vals[6], vals[7], vals[8], use_texture)
 
     def clamp_to_bounds(self):
         """Clamp box position and size to skin bounds."""

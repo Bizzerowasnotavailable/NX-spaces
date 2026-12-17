@@ -17,9 +17,10 @@ struct ModelBox {
     Vec3 pos{0.0f, 0.0f, 0.0f};   // local center
     Vec3 half{0.5f, 0.5f, 0.5f};  // local half extents
     Vec3 color{0.8f, 0.8f, 0.8f};
+    bool useTexture{false};        // apply the skin texture to this box
 };
 
-// Parses UTF-8 box-list text: box <x> <y> <z> <sizeX> <sizeY> <sizeZ> <r> <g> <b>.
+// Parses UTF-8 box-list text: box <x> <y> <z> <sizeX> <sizeY> <sizeZ> <r> <g> <b> [useTexture].
 // Allows 1..MAX_MODEL_BOXES boxes, positive sizes, and colors 0..1.
 bool parseModelText(const uint8_t* data, size_t size, std::vector<ModelBox>* boxes,
                     Vec3* boundsCenter, Vec3* half, std::string* err);

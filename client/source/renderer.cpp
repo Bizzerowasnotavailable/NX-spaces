@@ -794,7 +794,7 @@ void Renderer::render(const Snapshot& snap, const UiFrame* overlay) {
         const RenderEntity& e = snap.playerBoxes[i];
         if (!e.visible) continue;
         Mat4 model = matTranslate(e.pos) * matRotateY(e.yaw) * matScale(e.half * 2.0f);
-        drawBox(viewProj, model, e.color, 0.0f, 0.0f, &drawIndex, skinTexHandle_);
+        drawBox(viewProj, model, e.color, 0.0f, 0.0f, &drawIndex, e.useTexture ? skinTexHandle_ : 0);
     }
 
     // HUD overlay (crosshair, spawn menu, toast) on top of the 3D view.
