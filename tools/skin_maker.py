@@ -917,8 +917,11 @@ class TexturePainter:
         bs = max(1, self.size_var.get())
         draw = ImageDraw.Draw(self.image)
         col = (0, 0, 0, 0) if self.tool == "eraser" else self.color
-        r = bs // 2
-        draw.ellipse((px - r, py - r, px + r, py + r), fill=col)
+        if bs <= 1:
+            draw.point((px, py), fill=col)
+        else:
+            r = bs // 2
+            draw.ellipse((px - r, py - r, px + r, py + r), fill=col)
         self.refresh()
 
     def on_press(self, event):
@@ -933,7 +936,7 @@ class TexturePainter:
         self._dragging = False
 
     def refresh(self):
-        from PIL import ImageTk
+        from PIL import Image, ImageTk
         self.photo = ImageTk.PhotoImage(self.image.resize(
             (self.tex_w * self.scale, self.tex_h * self.scale), Image.NEAREST))
         self.canvas.delete("all")
