@@ -407,7 +407,7 @@ class SkinMaker:
         self.redraw()
 
     def open_texture_painter(self):
-        TexturePainter(self.root)
+        TexturePainter(self.root, self.boxes)
 
     # ------------------------------------------------------------------
     # Coordinate conversion
@@ -802,16 +802,18 @@ class SkinMaker:
 class TexturePainter:
     """A simple pixel painter for texture.png (Minecraft-style atlas)."""
 
-    def __init__(self, parent):
+    def __init__(self, parent, boxes=None):
         self.win = tk.Toplevel(parent)
         self.win.title("NX-spaces Texture Painter")
-        self.win.geometry("720x760")
+        self.win.geometry("760x820")
 
+        self.boxes = boxes if boxes is not None else []
         self.tex_w = 64
         self.tex_h = 64
         self.scale = 8
         self.image = None
         self.photo = None
+        self.preview_photo = None
         self.tool = "brush"   # brush / eraser
         self.brush_size = 1
         self.color = (0, 0, 0, 255)
@@ -843,6 +845,11 @@ class TexturePainter:
 
         self.status = ttk.Label(self.win, text="New 64x64 texture")
         self.status.pack(side=tk.BOTTOM, fill=tk.X)
+
+        # Live model preview (front view) showing where the texture is applied.
+        ttk.Label(self.win, text="Model preview (front view)").pack(anchor=tk.W, padx=4)
+        self.preview_label = ttk.Label(self.win)
+        self.preview_label.pack(padx=4, pady=4)
 
         self.new_texture()
 
@@ -941,7 +948,41 @@ class TexturePainter:
             (self.tex_w * self.scale, self.tex_h * self.scale), Image.NEAREST))
         self.canvas.delete("all")
         self.canvas.create_image(0, 0, anchor=tk.NW, image=self.photo)
+        self.render_preview()
 
+    def render_preview(self):
+        from PIL import Image, ImageDraw, ImageTk
+        W, H = 256, 256
+        img = Image.new("RGBA", (W, H), (40, 40, 50, 255))
+        draw = ImageDraw.Draw(img)
+        # Bounds for front view: x in [-0.75,0.75], y in [-0.01,2.2]
+        xmin, xmax = -0.75, 0.75
+        ymin, ymax = -0.01, 2.2
+        def to_px(x, y):
+            px = int((x - xmin) / (xmax - xmin) * (W - 1))
+            py = int((ymax - y) / (ymax - ymin) * (H - 1))
+            return px, py
+        # Draw boxes back-to-front by z (approx: draw all, textured ones with texture)
+        for b in self.boxes:
+            x0 = b.x - b.sx / 2.0
+            x1 = b.x + b.sx / 2.0
+            y0 = b.y - b.sy / 2.0
+            y1 = b.y + b.sy / 2.0
+            p0 = to_px(x0, y0)
+            p1 = to_px(x1, y1)
+            left, right = sorted((p0[0], p1[0]))
+            top, bottom = sorted((p0[1], p1[1]))
+            if b.use_texture and self.image is not None:
+                # Paste the texture scaled to the box rect.
+                tw = max(1, right - left + 1)
+                th = max(1, bottom - top + 1)
+                patch = self.image.resize((tw, th), Image.NEAREST)
+                img.paste(patch, (left, top), patch)
+            else:
+                col = (int(b.r * 255), int(b.g * 255), int(b.b * 255), 255)
+                draw.rectangle((left, top, right, bottom), fill=col, outline=(200, 200, 200, 255))
+        self.preview_photo = ImageTk.PhotoImage(img)
+        self.preview_label.config(image=self.preview_photo)
 
 
 def main():
