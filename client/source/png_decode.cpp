@@ -28,12 +28,6 @@ bool decodePng(const uint8_t* data, size_t size, std::vector<uint8_t>* rgba, uin
         png_image_free(&image);
         return false;
     }
-    if (image.width != image.height) {
-        if (err) *err = "PNG must be square";
-        png_image_free(&image);
-        return false;
-    }
-
     image.format = PNG_FORMAT_RGBA;
     size_t byteSize = PNG_IMAGE_SIZE(image);
     rgba->resize(byteSize);

@@ -174,6 +174,10 @@ bool loadGamePack(const char* zipPath, GamePack* out, std::string* err) {
         if (err) *err = std::string("activity.png: ") + *err;
         return false;
     }
+    if (iconW != iconH) {
+        if (err) *err = "activity.png must be square";
+        return false;
+    }
     pack.iconWidth = iconW;
     pack.iconHeight = iconH;
     if (iconW == kPackIconSize && iconH == kPackIconSize) {

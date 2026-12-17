@@ -2,6 +2,23 @@
 
 This file records decisions, progress, test notes, and next steps for NX-spaces. Update it after each work session or hardware test.
 
+## 2026-12-17 - v0.2.2: fix font atlas rejection (Eden startup exit)
+
+### Root cause found in the Eden log
+
+- Read `%APPDATA%/eden/sdmc/switch/NX-spaces/log.txt` with user permission. The v0.2.0 and v0.2.1 logs ended with:
+  - `renderer: could not load UI font: PNG must be square`
+  - `renderer: could not create hub UI resources`
+  - `renderer failed to start`
+- The shared PNG decoder required square images because `activity.png` icons must be square. The UI font atlas is 320x220, so the font load always failed and the app exited before the hub. This was not a GPU crash.
+- The v0.2.1 texture/descriptor rewrite was not the cause, but it is kept because it follows the proven RetroArch deko3d UI path and adds a cache barrier.
+
+### Fix
+
+- `decodePng` now decodes any PNG size up to 2048x2048. The square check moved to `loadGamePack`, which applies it only to `activity.png`.
+- Version bumped to 0.2.2. Output: `dist/NX-spaces-v0.2.2.nro`.
+- Build passes locally. Not yet run in Eden after this fix.
+
 ## 2026-12-17 - v0.2.1: UI render crash fix for Eden
 
 ### Report
