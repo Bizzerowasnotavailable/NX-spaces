@@ -10,6 +10,7 @@ const ADDON_REQUIRED: [&str; 1] = ["model.nxmodel"];
 const ADDON_OPTIONAL: [&str; 2] = ["addon.ini", "icon.png"];
 const SKIN_REQUIRED: [&str; 1] = ["model.nxmodel"];
 const SKIN_OPTIONAL: [&str; 3] = ["skin.ini", "icon.png", "texture.png"];
+const SKIN_TEXTURES: [&str; 16] = ["texture_0.png", "texture_1.png", "texture_2.png", "texture_3.png", "texture_4.png", "texture_5.png", "texture_6.png", "texture_7.png", "texture_8.png", "texture_9.png", "texture_10.png", "texture_11.png", "texture_12.png", "texture_13.png", "texture_14.png", "texture_15.png"];
 const MAX_ENTITIES: usize = 256;
 const MAX_NAME: usize = 31;
 const MAX_PNG: usize = 4 * 1024 * 1024;
@@ -151,7 +152,7 @@ fn cmd_validate(args: &[String]) -> Result<(), String> {
 
 fn cmd_info(args: &[String]) -> Result<(), String> {
     if args.len() != 1 {
-        return Err("usage: nxspaces info <pack.nxgame>".into());
+        return Err("usage: nxspaces info <pack.nxskin|pack.nxgame|pack.nxaddon>".into());
     }
     let path = Path::new(&args[0]);
     let data = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -160,6 +161,28 @@ fn cmd_info(args: &[String]) -> Result<(), String> {
     for (name, bytes) in &files {
         println!("  {name}: {} bytes", bytes.len());
     }
+    let _summary = match validate_skin_files(&files) {
+        Ok(s) => {
+            println!("title: {}", s.meta.title.unwrap_or_default());
+            println!("author: {}", s.meta.author.unwrap_or_default());
+            println!("version: {}", s.meta.version.unwrap_or_default());
+            println!("description: {}", s.meta.description.unwrap_or_default());
+            println!("valid: {} boxes, icon {:?}", s.boxes, s.icon);
+            return Ok(());
+        }
+        Err(_) => {}
+    };
+    let _summary = match validate_addon_files(&files) {
+        Ok(s) => {
+            println!("title: {}", s.meta.title.unwrap_or_default());
+            println!("author: {}", s.meta.author.unwrap_or_default());
+            println!("version: {}", s.meta.version.unwrap_or_default());
+            println!("description: {}", s.meta.description.unwrap_or_default());
+            println!("valid: {} boxes, {} solid, icon {:?}", s.boxes, s.solid, s.icon);
+            return Ok(());
+        }
+        Err(_) => {}
+    };
     let summary = validate_files(&files)?;
     if let Some(title) = &summary.meta.title {
         println!("title: {title}");
@@ -445,6 +468,13 @@ fn load_skin_dir(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
             files.insert(name.to_string(), data);
         }
     }
+    for name in &SKIN_TEXTURES {
+        let path = dir.join(name);
+        if path.exists() {
+            let data = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            files.insert(name.to_string(), data);
+        }
+    }
     Ok(files)
 }
 
@@ -691,7 +721,7 @@ fn parse_box_model(data: &[u8], max_size: usize, max_boxes: usize) -> Result<(us
             return Err(format!("model line {line_no}: unknown command: {}", tok[0]));
         }
         if tok.len() != 10 && tok.len() != 11 {
-            return Err(format!("model line {line_no}: box needs x y z sx sy sz r g b [useTexture]"));
+            return Err(format!("model line {line_no}: box needs x y z sx sy sz r g b [textureIndex]"));
         }
         if boxes >= max_boxes {
             return Err(format!(
@@ -711,16 +741,16 @@ fn parse_box_model(data: &[u8], max_size: usize, max_boxes: usize) -> Result<(us
             vals[i - 1] = v;
             i += 1;
         }
-        // Optional 10th value: use texture (0 or 1).
+        // Optional 10th value: textureIndex (0 = no texture, N>=1 = texture N-1).
         if tok.len() == 11 {
             let raw_v = tok[10];
-            let v: f32 = raw_v
+            let v: i32 = raw_v
                 .parse()
-                .map_err(|_| format!("model line {line_no}: value 10 is not a number: {raw_v}"))?;
-            if !v.is_finite() || (v != 0.0 && v != 1.0) {
-                return Err(format!("model line {line_no}: useTexture must be 0 or 1"));
+                .map_err(|_| format!("model line {line_no}: value 10 is not an integer: {raw_v}"))?;
+            if v < 0 {
+                return Err(format!("model line {line_no}: textureIndex must be >= 0"));
             }
-            vals[9] = v;
+            vals[9] = v as f32;
         }
         // Sizes are values 4..6 (x, y, z sizes) and must be positive.
         for j in 3..6 {
@@ -937,7 +967,7 @@ fn validate_skin_files(files: &BTreeMap<String, Vec<u8>>) -> Result<SkinSummary,
         }
     }
     for name in files.keys() {
-        if !SKIN_REQUIRED.contains(&name.as_str()) && !SKIN_OPTIONAL.contains(&name.as_str()) {
+        if !SKIN_REQUIRED.contains(&name.as_str()) && !SKIN_OPTIONAL.contains(&name.as_str()) && !SKIN_TEXTURES.contains(&name.as_str()) {
             return Err(format!("unexpected file in skin: {name}"));
         }
     }
@@ -955,13 +985,21 @@ fn validate_skin_files(files: &BTreeMap<String, Vec<u8>>) -> Result<SkinSummary,
             }
             Some(validate_png_named(png, "icon.png")?)
         }
-        None => None,
+                    None => None,
     };
     if let Some(png) = files.get("texture.png") {
         if png.len() > MAX_PNG {
             return Err("texture.png is too large (max 4 MB)".into());
         }
         validate_png_named(png, "texture.png")?;
+    }
+    for name in &SKIN_TEXTURES {
+        if let Some(png) = files.get(*name) {
+            if png.len() > MAX_PNG {
+                return Err(format!("{name} is too large (max 4 MB)").into());
+            }
+            validate_png_named(png, name)?;
+        }
     }
     Ok(SkinSummary { boxes, icon, meta })
 }
