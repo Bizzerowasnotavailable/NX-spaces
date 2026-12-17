@@ -716,12 +716,14 @@ void Simulation::step(const InputState& in, float dt) {
             playerVel_.x = 0.0f;
         }
     }
-    for (const SpawnedAddon& s : spawned_) {
+    for (SpawnedAddon& s : spawned_) {
         if (!overlapsAddon(playerPos_, s)) continue;
         if (grounded_ && positionFree({playerPos_.x, playerPos_.y + kStepHeight, playerPos_.z})) {
             playerPos_.y += kStepHeight;
             continue;
         }
+        // Push the add-on in the player's travel direction.
+        s.vel.x = clampf(s.vel.x + playerVel_.x * 0.6f, -12.0f, 12.0f);
         if (playerVel_.x > 0.0f) {
             playerPos_.x = s.pos.x - s.half.x - kPlayerHalfX - kEps;
         } else if (playerVel_.x < 0.0f) {
@@ -746,12 +748,14 @@ void Simulation::step(const InputState& in, float dt) {
             playerVel_.z = 0.0f;
         }
     }
-    for (const SpawnedAddon& s : spawned_) {
+    for (SpawnedAddon& s : spawned_) {
         if (!overlapsAddon(playerPos_, s)) continue;
         if (grounded_ && positionFree({playerPos_.x, playerPos_.y + kStepHeight, playerPos_.z})) {
             playerPos_.y += kStepHeight;
             continue;
         }
+        // Push the add-on in the player's travel direction.
+        s.vel.z = clampf(s.vel.z + playerVel_.z * 0.6f, -12.0f, 12.0f);
         if (playerVel_.z > 0.0f) {
             playerPos_.z = s.pos.z - s.half.z - kPlayerHalfZ - kEps;
         } else if (playerVel_.z < 0.0f) {
