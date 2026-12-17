@@ -1,0 +1,71 @@
+# NX-spaces base sandbox map (format v1)
+# box <name> <x> <y> <z> <sizeX> <sizeY> <sizeZ> <r> <g> <b> [flags...]
+# Positions are box centers. Sizes are full extents. Flags:
+#   solid (default), ghost, spin, bob, hidden, tiles, glow, use
+# trigger <name> <x> <y> <z> <sizeX> <sizeY> <sizeZ>
+
+sky 0.38 0.66 0.93
+
+# Player spawn: feet position, facing yaw (0 looks toward -Z).
+spawn 0 0.05 11 0
+
+# Ground and boundary walls.
+box ground 0 -0.5 0 48 1 48 0.24 0.44 0.34 tiles
+box wall_n 0 2.5 -24 48 5 1 0.18 0.23 0.34 solid
+box wall_s 0 2.5 24 48 5 1 0.18 0.23 0.34 solid
+box wall_w -24 2.5 0 1 5 48 0.18 0.23 0.34 solid
+box wall_e 24 2.5 0 1 5 48 0.18 0.23 0.34 solid
+
+# Climbable tower steps, rising toward -Z.
+box tower_step_1 0 0.45 -6 8 0.9 3 0.56 0.57 0.64 solid
+box tower_step_2 0 1.35 -8.5 6 0.9 3 0.50 0.52 0.60 solid
+box tower_step_3 0 2.25 -11 4.5 0.9 3 0.44 0.47 0.56 solid
+box tower_top 0 3.15 -13.5 5 0.9 3 0.62 0.60 0.56 solid
+box tower_cap_nw -1.7 3.95 -14.7 0.8 0.7 0.8 0.90 0.55 0.25 solid
+box tower_cap_ne 1.7 3.95 -14.7 0.8 0.7 0.8 0.90 0.55 0.25 solid
+
+# Goal zone on top of the tower.
+trigger goal 0 4.5 -13.5 4 2 2.4
+
+# Side platforms.
+box left_platform -12 0.6 -4 6 1.2 6 0.44 0.38 0.72 solid
+box right_step 12 0.5 1.5 4 1.0 4 0.80 0.50 0.28 solid
+box right_platform 12 1.2 -4 6 2.4 6 0.28 0.62 0.68 solid
+
+# Crates to jump on and walk around.
+box crate_red -4 0.75 5 1.5 1.5 1.5 0.86 0.30 0.24 solid
+box crate_blue -4 2.25 5 1.5 1.5 1.5 0.24 0.44 0.86 solid
+box crate_green 5 0.75 4 1.5 1.5 1.5 0.30 0.72 0.42 solid
+box crate_orange 7 0.6 5 1.2 1.2 1.2 0.95 0.55 0.20 solid
+box crate_teal -6.5 0.75 1.5 1.5 1.5 1.5 0.20 0.70 0.68 solid
+
+# Interactable lamp (press A near it).
+box lamp_post 3 1.5 8 0.4 3.0 0.4 0.20 0.22 0.28 solid
+box lamp_switch 3 3.2 8 1.0 0.6 1.0 1.00 0.82 0.30 solid use glow
+
+# Corner obelisks.
+box obelisk_nw -19 2.25 -19 1.4 4.5 1.4 0.26 0.28 0.40 solid
+box obelisk_nw_cap -19 4.8 -19 1.8 0.6 1.8 0.95 0.62 0.24 ghost glow
+box obelisk_ne 19 2.25 -19 1.4 4.5 1.4 0.26 0.28 0.40 solid
+box obelisk_ne_cap 19 4.8 -19 1.8 0.6 1.8 0.95 0.62 0.24 ghost glow
+box obelisk_sw -19 2.25 19 1.4 4.5 1.4 0.26 0.28 0.40 solid
+box obelisk_sw_cap -19 4.8 19 1.8 0.6 1.8 0.95 0.62 0.24 ghost glow
+box obelisk_se 19 2.25 19 1.4 4.5 1.4 0.26 0.28 0.40 solid
+box obelisk_se_cap 19 4.8 19 1.8 0.6 1.8 0.95 0.62 0.24 ghost glow
+
+# Goal beacon. Lua shows it when every coin is collected.
+box beacon -1.8 6.2 -14.3 0.7 5.2 0.7 0.35 1.00 0.55 ghost hidden glow
+
+# Twelve gold collectibles. Lua hides them when the player gets close.
+box coin_01 -8 1.2 8 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow
+box coin_02 8 1.2 8 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow
+box coin_03 0 1.4 2 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow
+box coin_04 -10 1.5 3 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow
+box coin_05 10 1.5 3 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow
+box coin_06 -12 2.2 -4 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow
+box coin_07 12 3.4 -4 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow
+box coin_08 -10 1.4 -12 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow
+box coin_09 10 1.4 -12 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow
+box coin_10 -2.6 3.3 -6 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow
+box coin_11 2.6 3.3 -6 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow
+box coin_12 0 5.2 -13.5 0.48 0.48 0.48 1.00 0.78 0.18 ghost spin bob glow

@@ -1,0 +1,17 @@
+# Switch client build outputs
+client/build/
+client/*.elf
+client/*.nro
+client/*.nacp
+client/*.lst
+client/*.map
+client/romfs/shaders/
+
+# Rust tools
+tools/nxspaces/target/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*~

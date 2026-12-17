@@ -1,0 +1,727 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::env;
+use std::fs;
+use std::path::Path;
+use std::process::ExitCode;
+
+const REQUIRED: [&str; 3] = ["activity.png", "map.nxmap", "main.lua"];
+const MAX_ENTITIES: usize = 256;
+const MAX_NAME: usize = 31;
+const MAX_PNG: usize = 4 * 1024 * 1024;
+const MAX_MAP: usize = 2 * 1024 * 1024;
+const MAX_LUA: usize = 2 * 1024 * 1024;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() {
+        print_help();
+        return ExitCode::SUCCESS;
+    }
+    let result = match args[0].as_str() {
+        "pack" => cmd_pack(&args[1..]),
+        "validate" => cmd_validate(&args[1..]),
+        "info" => cmd_info(&args[1..]),
+        "new" => cmd_new(&args[1..]),
+        "help" | "-h" | "--help" => {
+            print_help();
+            Ok(())
+        }
+        other => Err(format!("unknown command: {other} (try: nxspaces help)")),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn print_help() {
+    println!(
+        "nxspaces - NX-spaces game pack tools
+
+USAGE:
+  nxspaces pack <game-dir> <out.nxgame>     Build a .nxgame ZIP from a folder
+  nxspaces validate <game-dir|pack.nxgame>  Check a game folder or pack
+  nxspaces info <pack.nxgame>               Show pack contents and checks
+  nxspaces new <dir>                        Create a new game template
+  nxspaces help                             Show this help
+
+A game pack is a ZIP file with these files at the root:
+  activity.png   square PNG icon, max 2048x2048
+  map.nxmap      NX-spaces map text (see docs/FORMAT.md)
+  main.lua       sandboxed Lua game logic"
+    );
+}
+
+fn cmd_pack(args: &[String]) -> Result<(), String> {
+    if args.len() != 2 {
+        return Err("usage: nxspaces pack <game-dir> <out.nxgame>".into());
+    }
+    let dir = Path::new(&args[0]);
+    let out = Path::new(&args[1]);
+    let files = load_dir(dir)?;
+    let summary = validate_files(&files)?;
+    let zip = build_zip(&files)?;
+
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+    }
+    let tmp = out.with_file_name(format!(
+        "{}.tmp",
+        out.file_name().and_then(|s| s.to_str()).unwrap_or("out.nxgame")
+    ));
+    fs::write(&tmp, &zip).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    if out.exists() {
+        fs::remove_file(out).map_err(|e| format!("cannot replace {}: {e}", out.display()))?;
+    }
+    fs::rename(&tmp, out).map_err(|e| format!("cannot finish {}: {e}", out.display()))?;
+
+    println!("packed {} ({} bytes, {} ZIP entries)", out.display(), zip.len(), files.len());
+    println!(
+        "icon {}x{}, {} boxes, {} triggers, spawn {:?}",
+        summary.png_w, summary.png_h, summary.boxes, summary.triggers, summary.spawn
+    );
+    Ok(())
+}
+
+fn cmd_validate(args: &[String]) -> Result<(), String> {
+    if args.len() != 1 {
+        return Err("usage: nxspaces validate <game-dir|pack.nxgame>".into());
+    }
+    let path = Path::new(&args[0]);
+    let files = if path.is_dir() {
+        load_dir(path)?
+    } else {
+        let data = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        read_zip(&data)?
+    };
+    let summary = validate_files(&files)?;
+    println!("OK: {}", path.display());
+    println!(
+        "icon {}x{}, {} boxes, {} triggers, spawn {:?}",
+        summary.png_w, summary.png_h, summary.boxes, summary.triggers, summary.spawn
+    );
+    Ok(())
+}
+
+fn cmd_info(args: &[String]) -> Result<(), String> {
+    if args.len() != 1 {
+        return Err("usage: nxspaces info <pack.nxgame>".into());
+    }
+    let path = Path::new(&args[0]);
+    let data = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let files = read_zip(&data)?;
+    println!("pack: {} ({} bytes)", path.display(), data.len());
+    for (name, bytes) in &files {
+        println!("  {name}: {} bytes", bytes.len());
+    }
+    let summary = validate_files(&files)?;
+    println!(
+        "valid: icon {}x{}, {} boxes, {} triggers, spawn {:?}",
+        summary.png_w, summary.png_h, summary.boxes, summary.triggers, summary.spawn
+    );
+    Ok(())
+}
+
+fn cmd_new(args: &[String]) -> Result<(), String> {
+    if args.len() != 1 {
+        return Err("usage: nxspaces new <dir>".into());
+    }
+    let dir = Path::new(&args[0]);
+    for name in REQUIRED {
+        if dir.join(name).exists() {
+            return Err(format!("refusing to overwrite {}/{}", dir.display(), name));
+        }
+    }
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    fs::write(dir.join("activity.png"), template_png()).map_err(|e| e.to_string())?;
+    fs::write(dir.join("map.nxmap"), TEMPLATE_MAP).map_err(|e| e.to_string())?;
+    fs::write(dir.join("main.lua"), TEMPLATE_LUA).map_err(|e| e.to_string())?;
+    let files = load_dir(dir)?;
+    validate_files(&files)?;
+    println!("new game template created in {}", dir.display());
+    println!("next: nxspaces pack {} {}.nxgame", dir.display(), dir.display());
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Loading and validation
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct Summary {
+    png_w: u32,
+    png_h: u32,
+    boxes: usize,
+    triggers: usize,
+    spawn: Option<[f32; 3]>,
+}
+
+fn load_dir(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    if !dir.is_dir() {
+        return Err(format!("not a folder: {}", dir.display()));
+    }
+    let mut files = BTreeMap::new();
+    for name in REQUIRED {
+        let path = dir.join(name);
+        let data = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        files.insert(name.to_string(), data);
+    }
+    Ok(files)
+}
+
+fn validate_files(files: &BTreeMap<String, Vec<u8>>) -> Result<Summary, String> {
+    for name in REQUIRED {
+        if !files.contains_key(name) {
+            return Err(format!("missing required file: {name}"));
+        }
+    }
+    if files.len() != REQUIRED.len() {
+        return Err("game pack must contain exactly activity.png, map.nxmap and main.lua".into());
+    }
+
+    let png = &files["activity.png"];
+    let map = &files["map.nxmap"];
+    let lua = &files["main.lua"];
+    if png.len() > MAX_PNG {
+        return Err("activity.png is too large (max 4 MB)".into());
+    }
+    if map.len() > MAX_MAP {
+        return Err("map.nxmap is too large (max 2 MB)".into());
+    }
+    if lua.len() > MAX_LUA {
+        return Err("main.lua is too large (max 2 MB)".into());
+    }
+
+    let (png_w, png_h) = validate_png(png)?;
+    let (boxes, triggers, spawn) = validate_map(map)?;
+    validate_lua(lua)?;
+    Ok(Summary {
+        png_w,
+        png_h,
+        boxes,
+        triggers,
+        spawn,
+    })
+}
+
+fn be_u32(b: &[u8], off: usize) -> u32 {
+    u32::from_be_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
+}
+
+fn validate_png(data: &[u8]) -> Result<(u32, u32), String> {
+    const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if data.len() < 33 {
+        return Err("activity.png is too small to be a PNG".into());
+    }
+    if data[..8] != SIG {
+        return Err("activity.png does not start with a PNG signature".into());
+    }
+
+    let mut pos = 8usize;
+    let mut width = 0u32;
+    let mut height = 0u32;
+    let mut seen_ihdr = false;
+    let mut seen_iend = false;
+    while pos + 12 <= data.len() {
+        let len = be_u32(data, pos) as usize;
+        let kind = &data[pos + 4..pos + 8];
+        let data_start = pos + 8;
+        let data_end = data_start
+            .checked_add(len)
+            .ok_or_else(|| "activity.png chunk length overflow".to_string())?;
+        let chunk_end = data_end
+            .checked_add(4)
+            .ok_or_else(|| "activity.png chunk length overflow".to_string())?;
+        if chunk_end > data.len() {
+            return Err("activity.png has a truncated chunk".into());
+        }
+        let expected_crc = be_u32(data, data_end);
+        let actual_crc = crc32(&data[pos + 4..data_end]);
+        if expected_crc != actual_crc {
+            return Err(format!("activity.png has a bad CRC in chunk at byte {pos}"));
+        }
+        if kind == b"IHDR" {
+            if seen_ihdr || len != 13 {
+                return Err("activity.png has an invalid IHDR chunk".into());
+            }
+            seen_ihdr = true;
+            width = be_u32(data, data_start);
+            height = be_u32(data, data_start + 4);
+        } else if kind == b"IEND" {
+            seen_iend = true;
+            break;
+        }
+        pos = chunk_end;
+    }
+    if !seen_ihdr {
+        return Err("activity.png has no IHDR chunk".into());
+    }
+    if !seen_iend {
+        return Err("activity.png is incomplete (no IEND chunk)".into());
+    }
+    if width == 0 || height == 0 || width > 2048 || height > 2048 {
+        return Err("activity.png dimensions must be between 1x1 and 2048x2048".into());
+    }
+    if width != height {
+        return Err("activity.png must be square".into());
+    }
+    Ok((width, height))
+}
+
+fn validate_lua(data: &[u8]) -> Result<(), String> {
+    if data.is_empty() {
+        return Err("main.lua is empty".into());
+    }
+    if data.contains(&0) {
+        return Err("main.lua contains NUL bytes".into());
+    }
+    std::str::from_utf8(data).map_err(|_| "main.lua is not valid UTF-8 text".to_string())?;
+    Ok(())
+}
+
+fn parse_f32(tok: &str, line: usize, what: &str) -> Result<f32, String> {
+    let v: f32 = tok
+        .parse()
+        .map_err(|_| format!("map line {line}: {what} is not a number: {tok}"))?;
+    if !v.is_finite() {
+        return Err(format!("map line {line}: {what} must be finite"));
+    }
+    Ok(v)
+}
+
+fn validate_map(data: &[u8]) -> Result<(usize, usize, Option<[f32; 3]>), String> {
+    let text = std::str::from_utf8(data).map_err(|_| "map.nxmap is not valid UTF-8 text".to_string())?;
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    let mut boxes = 0usize;
+    let mut triggers = 0usize;
+    let mut spawn: Option<[f32; 3]> = None;
+
+    for (idx, raw) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = raw.trim_end_matches('\r').trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let tok: Vec<&str> = line.split_whitespace().collect();
+        match tok[0] {
+            "sky" => {
+                if tok.len() != 4 {
+                    return Err(format!("map line {line_no}: sky needs r g b"));
+                }
+                for (i, t) in tok[1..].iter().enumerate() {
+                    let v = parse_f32(t, line_no, "sky color")?;
+                    if !(0.0..=1.0).contains(&v) {
+                        return Err(format!("map line {line_no}: sky color {i} must be 0..1"));
+                    }
+                }
+            }
+            "spawn" => {
+                if tok.len() != 4 && tok.len() != 5 {
+                    return Err(format!("map line {line_no}: spawn needs x y z [yaw]"));
+                }
+                let x = parse_f32(tok[1], line_no, "spawn x")?;
+                let y = parse_f32(tok[2], line_no, "spawn y")?;
+                let z = parse_f32(tok[3], line_no, "spawn z")?;
+                if tok.len() == 5 {
+                    parse_f32(tok[4], line_no, "spawn yaw")?;
+                }
+                spawn = Some([x, y, z]);
+            }
+            "box" => {
+                if tok.len() < 11 {
+                    return Err(format!(
+                        "map line {line_no}: box needs name x y z sx sy sz r g b [flags]"
+                    ));
+                }
+                if boxes + triggers >= MAX_ENTITIES {
+                    return Err(format!("map line {line_no}: too many entities (max {MAX_ENTITIES})"));
+                }
+                let name = tok[1];
+                if name.len() > MAX_NAME {
+                    return Err(format!("map line {line_no}: entity name is too long (max {MAX_NAME})"));
+                }
+                if !names.insert(name.to_string()) {
+                    return Err(format!("map line {line_no}: duplicate entity name: {name}"));
+                }
+                for i in 2..=10 {
+                    parse_f32(tok[i], line_no, "box value")?;
+                }
+                for i in 5..=7 {
+                    let v = parse_f32(tok[i], line_no, "box size")?;
+                    if v <= 0.0 {
+                        return Err(format!("map line {line_no}: box sizes must be positive"));
+                    }
+                }
+                for (i, flag) in tok[11..].iter().enumerate() {
+                    match *flag {
+                        "solid" | "ghost" | "spin" | "bob" | "hidden" | "tiles" | "glow" | "use" => {}
+                        _ => {
+                            return Err(format!(
+                                "map line {line_no}: unknown box flag at position {}: {flag}",
+                                i + 1
+                            ))
+                        }
+                    }
+                }
+                boxes += 1;
+            }
+            "trigger" => {
+                if tok.len() != 8 {
+                    return Err(format!("map line {line_no}: trigger needs name x y z sx sy sz"));
+                }
+                if boxes + triggers >= MAX_ENTITIES {
+                    return Err(format!("map line {line_no}: too many entities (max {MAX_ENTITIES})"));
+                }
+                let name = tok[1];
+                if name.len() > MAX_NAME {
+                    return Err(format!("map line {line_no}: entity name is too long (max {MAX_NAME})"));
+                }
+                if !names.insert(name.to_string()) {
+                    return Err(format!("map line {line_no}: duplicate entity name: {name}"));
+                }
+                for i in 2..=4 {
+                    parse_f32(tok[i], line_no, "trigger position")?;
+                }
+                for i in 5..=7 {
+                    let v = parse_f32(tok[i], line_no, "trigger size")?;
+                    if v <= 0.0 {
+                        return Err(format!("map line {line_no}: trigger sizes must be positive"));
+                    }
+                }
+                triggers += 1;
+            }
+            other => return Err(format!("map line {line_no}: unknown command: {other}")),
+        }
+    }
+
+    if spawn.is_none() {
+        return Err("map has no spawn line".into());
+    }
+    if boxes + triggers == 0 {
+        return Err("map has no entities".into());
+    }
+    Ok((boxes, triggers, spawn))
+}
+
+// ---------------------------------------------------------------------------
+// ZIP (stored method only, enough for NX-spaces packs and no dependencies)
+// ---------------------------------------------------------------------------
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    !crc
+}
+
+fn push_u16(out: &mut Vec<u8>, v: u16) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn push_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn build_zip(files: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
+    if files.len() > u16::MAX as usize {
+        return Err("too many files for a ZIP pack".into());
+    }
+    // Fixed DOS timestamp: 2024-01-01 00:00:00, for reproducible packs.
+    let dos_time: u16 = 0;
+    let dos_date: u16 = ((2024 - 1980) << 9) | (1 << 5) | 1;
+
+    let mut out: Vec<u8> = Vec::new();
+    let mut central: Vec<u8> = Vec::new();
+
+    for (name, data) in files {
+        if data.len() > u32::MAX as usize || out.len() > u32::MAX as usize {
+            return Err("file is too large for a ZIP pack (max 4 GB)".into());
+        }
+        let name_bytes = name.as_bytes();
+        if name_bytes.len() > u16::MAX as usize {
+            return Err("file name is too long".into());
+        }
+        let crc = crc32(data);
+        let size = data.len() as u32;
+        let local_offset = out.len() as u32;
+
+        // Local file header.
+        push_u32(&mut out, 0x0403_4B50);
+        push_u16(&mut out, 20); // version needed
+        push_u16(&mut out, 0); // flags
+        push_u16(&mut out, 0); // method: stored
+        push_u16(&mut out, dos_time);
+        push_u16(&mut out, dos_date);
+        push_u32(&mut out, crc);
+        push_u32(&mut out, size);
+        push_u32(&mut out, size);
+        push_u16(&mut out, name_bytes.len() as u16);
+        push_u16(&mut out, 0); // extra length
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+
+        // Central directory header.
+        push_u32(&mut central, 0x0201_4B50);
+        push_u16(&mut central, 20); // version made by
+        push_u16(&mut central, 20); // version needed
+        push_u16(&mut central, 0); // flags
+        push_u16(&mut central, 0); // method: stored
+        push_u16(&mut central, dos_time);
+        push_u16(&mut central, dos_date);
+        push_u32(&mut central, crc);
+        push_u32(&mut central, size);
+        push_u32(&mut central, size);
+        push_u16(&mut central, name_bytes.len() as u16);
+        push_u16(&mut central, 0); // extra length
+        push_u16(&mut central, 0); // comment length
+        push_u16(&mut central, 0); // disk number
+        push_u16(&mut central, 0); // internal attributes
+        push_u32(&mut central, 0); // external attributes
+        push_u32(&mut central, local_offset);
+        central.extend_from_slice(name_bytes);
+    }
+
+    if out.len() > u32::MAX as usize {
+        return Err("pack is too large for a ZIP archive".into());
+    }
+    let central_offset = out.len() as u32;
+    let central_size = central.len() as u32;
+    out.extend_from_slice(&central);
+
+    // End of central directory.
+    push_u32(&mut out, 0x0605_4B50);
+    push_u16(&mut out, 0); // disk number
+    push_u16(&mut out, 0); // central directory start disk
+    push_u16(&mut out, files.len() as u16);
+    push_u16(&mut out, files.len() as u16);
+    push_u32(&mut out, central_size);
+    push_u32(&mut out, central_offset);
+    push_u16(&mut out, 0); // comment length
+    Ok(out)
+}
+
+fn read_u16(data: &[u8], off: usize) -> Result<u16, String> {
+    let end = off.checked_add(2).ok_or_else(|| "ZIP offset overflow".to_string())?;
+    let bytes = data.get(off..end).ok_or_else(|| "truncated ZIP data".to_string())?;
+    Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+}
+
+fn read_u32(data: &[u8], off: usize) -> Result<u32, String> {
+    let end = off.checked_add(4).ok_or_else(|| "ZIP offset overflow".to_string())?;
+    let bytes = data.get(off..end).ok_or_else(|| "truncated ZIP data".to_string())?;
+    Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+fn read_slice<'a>(data: &'a [u8], off: usize, len: usize) -> Result<&'a [u8], String> {
+    let end = off.checked_add(len).ok_or_else(|| "ZIP offset overflow".to_string())?;
+    data.get(off..end).ok_or_else(|| "truncated ZIP data".to_string())
+}
+
+fn read_zip(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    if data.len() < 22 {
+        return Err("not a ZIP file (too small)".into());
+    }
+    let eocd_min = data.len().saturating_sub(22 + 65535);
+    let mut eocd: Option<usize> = None;
+    let mut i = data.len() - 22;
+    loop {
+        if data[i..i + 4] == [0x50, 0x4B, 0x05, 0x06] {
+            let comment_len = read_u16(data, i + 20)? as usize;
+            if i + 22 + comment_len == data.len() {
+                eocd = Some(i);
+                break;
+            }
+        }
+        if i == eocd_min {
+            break;
+        }
+        i -= 1;
+    }
+    let eocd = eocd.ok_or_else(|| "not a ZIP file (no end record)".to_string())?;
+    let count = read_u16(data, eocd + 10)? as usize;
+    let cd_size = read_u32(data, eocd + 12)? as usize;
+    let cd_off = read_u32(data, eocd + 16)? as usize;
+
+    let mut files = BTreeMap::new();
+    let mut pos = cd_off;
+    for _ in 0..count {
+        if read_u32(data, pos)? != 0x0201_4B50 {
+            return Err("bad ZIP central directory".into());
+        }
+        let method = read_u16(data, pos + 10)?;
+        let crc = read_u32(data, pos + 16)?;
+        let comp_size = read_u32(data, pos + 20)? as usize;
+        let uncomp_size = read_u32(data, pos + 24)? as usize;
+        let name_len = read_u16(data, pos + 28)? as usize;
+        let extra_len = read_u16(data, pos + 30)? as usize;
+        let comment_len = read_u16(data, pos + 32)? as usize;
+        let local_off = read_u32(data, pos + 42)? as usize;
+        let name_bytes = read_slice(data, pos + 46, name_len)?;
+        let name = String::from_utf8(name_bytes.to_vec()).map_err(|_| "ZIP file name is not UTF-8".to_string())?;
+        if method != 0 {
+            return Err(format!("ZIP entry '{name}' is compressed; this tool reads stored packs only"));
+        }
+        if comp_size != uncomp_size {
+            return Err(format!("ZIP entry '{name}' has inconsistent sizes"));
+        }
+
+        if read_u32(data, local_off)? != 0x0403_4B50 {
+            return Err(format!("bad local header for '{name}'"));
+        }
+        let l_name_len = read_u16(data, local_off + 26)? as usize;
+        let l_extra_len = read_u16(data, local_off + 28)? as usize;
+        let data_start = local_off + 30 + l_name_len + l_extra_len;
+        let payload = read_slice(data, data_start, comp_size)?;
+        let actual_crc = crc32(payload);
+        if actual_crc != crc || payload.len() != uncomp_size {
+            return Err(format!("ZIP entry '{name}' failed its CRC/size check"));
+        }
+        files.insert(name, payload.to_vec());
+        pos += 46 + name_len + extra_len + comment_len;
+    }
+
+    if pos > data.len() || cd_off + cd_size > data.len() {
+        return Err("ZIP central directory is out of bounds".into());
+    }
+    Ok(files)
+}
+
+// ---------------------------------------------------------------------------
+// Template game and a tiny PNG generator for `nxspaces new`
+// ---------------------------------------------------------------------------
+
+fn template_png() -> Vec<u8> {
+    const W: u32 = 64;
+    const H: u32 = 64;
+    let mut raw: Vec<u8> = Vec::with_capacity(((W * 3 + 1) * H) as usize);
+    for y in 0..H {
+        raw.push(0); // filter type: None
+        for x in 0..W {
+            let (r, g, b) = if (20..44).contains(&x) && (20..44).contains(&y) {
+                (240u8, 150u8, 60u8)
+            } else {
+                (
+                    24 + (x * 2) as u8,
+                    68 + (y * 2) as u8,
+                    120 + ((x + y) / 2) as u8,
+                )
+            };
+            raw.extend_from_slice(&[r, g, b]);
+        }
+    }
+
+    // zlib stream with one stored (uncompressed) block.
+    let len = raw.len() as u16;
+    let mut zlib: Vec<u8> = vec![0x78, 0x01, 0x01];
+    zlib.extend_from_slice(&len.to_le_bytes());
+    zlib.extend_from_slice(&(!len).to_le_bytes());
+    zlib.extend_from_slice(&raw);
+    let mut a: u32 = 1;
+    let mut b: u32 = 0;
+    for &byte in &raw {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+
+    let mut png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr: Vec<u8> = Vec::new();
+    ihdr.extend_from_slice(&W.to_be_bytes());
+    ihdr.extend_from_slice(&H.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit RGB
+    push_png_chunk(&mut png, b"IHDR", &ihdr);
+    push_png_chunk(&mut png, b"IDAT", &zlib);
+    push_png_chunk(&mut png, b"IEND", &[]);
+    png
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let mut crc_data = Vec::with_capacity(4 + data.len());
+    crc_data.extend_from_slice(kind);
+    crc_data.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&crc_data).to_be_bytes());
+}
+
+const TEMPLATE_MAP: &str = "# My NX-spaces map (format v1)\n\
+# box <name> <x> <y> <z> <sizeX> <sizeY> <sizeZ> <r> <g> <b> [flags...]\n\
+sky 0.38 0.66 0.93\n\
+spawn 0 0.05 5 0\n\
+box ground 0 -0.5 0 20 1 20 0.24 0.44 0.34 tiles\n\
+box wall_n 0 1.75 -10 20 3.5 1 0.18 0.23 0.34 solid\n\
+box wall_s 0 1.75 10 20 3.5 1 0.18 0.23 0.34 solid\n\
+box wall_w -10 1.75 0 1 3.5 20 0.18 0.23 0.34 solid\n\
+box wall_e 10 1.75 0 1 3.5 20 0.18 0.23 0.34 solid\n\
+box crate 2 0.6 -2 1.2 1.2 1.2 0.86 0.42 0.24 solid\n\
+box star 0 1.5 -3 0.5 0.5 0.5 1.00 0.78 0.18 ghost spin bob glow\n";
+
+const TEMPLATE_LUA: &str = "-- My NX-spaces Lua script\n\
+-- Callbacks: on_start, on_update(dt), on_interact(name), on_enter_zone(name), on_leave_zone(name)\n\
+local collected = false\n\
+\n\
+function on_start()\n\
+    game.log(\"my game started\")\n\
+end\n\
+\n\
+function on_update(dt)\n\
+    if not collected and world.is_visible(\"star\") and world.distance(\"star\") < 1.3 then\n\
+        world.set_visible(\"star\", false)\n\
+        collected = true\n\
+        game.log(\"you got the star!\")\n\
+    end\n\
+end\n";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> BTreeMap<String, Vec<u8>> {
+        let mut files = BTreeMap::new();
+        files.insert("activity.png".to_string(), template_png());
+        files.insert("map.nxmap".to_string(), TEMPLATE_MAP.as_bytes().to_vec());
+        files.insert("main.lua".to_string(), TEMPLATE_LUA.as_bytes().to_vec());
+        files
+    }
+
+    #[test]
+    fn crc32_known_value() {
+        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
+    }
+
+    #[test]
+    fn zip_roundtrip_and_validate() {
+        let files = sample();
+        let summary = validate_files(&files).expect("template must validate");
+        assert_eq!((summary.png_w, summary.png_h), (64, 64));
+        assert_eq!(summary.boxes, 7);
+        let zip = build_zip(&files).expect("zip must build");
+        let back = read_zip(&zip).expect("zip must read");
+        assert_eq!(files, back);
+        validate_files(&back).expect("packed files must validate");
+    }
+
+    #[test]
+    fn bad_name_is_rejected() {
+        let mut files = sample();
+        files.insert(
+            "map.nxmap".to_string(),
+            b"spawn 0 0 0\nbox crate 0 0 0 1 1 1 1 1 1 solid\nbox crate 1 0 0 1 1 1 1 1 1\n".to_vec(),
+        );
+        assert!(validate_files(&files).is_err());
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "nxspaces"
+version = "0.1.0"
+edition = "2021"
+description = "Cross-platform pack and validation tools for NX-spaces game packs"
+license = "MIT"
+
+[[bin]]
+name = "nxspaces"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 2
+strip = true
+lto = "thin"
